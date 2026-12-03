@@ -18,6 +18,7 @@ import { qaOAuthStartUrl } from "./qa-link"
 import { customerAuthV2, offeredMethods } from "./sign-in-methods"
 import { prepLabel } from "./order-prep"
 import { cookieMaxAge, rollSession, SIGNED_OUT_COOKIE, SESSION_MAX_S } from "./session"
+import { revokeSessionsBestEffort, waitUntilOf } from "./sign-out"
 import { AltMethods, CODE_ERROR_TEXT, CLAIM_ERROR_KEYS, CodeEntry, MethodsOnly, PhoneEntry, SIGNIN_CSS, codeErrorOf, errorKey, resendLeft, v2Error, v2Text, type CodeError } from "./signin-ui"
 
 /* ------------------------------------------------------------------ text */
@@ -773,7 +774,10 @@ export function hubApp() {
   // scoped to that store (Path=/<address> on sedra.one, or its own domain); its own Sign out ends both.
   // The "signed out at" marker (Path=/) reaches every store at sedra.one/<address>; a store session signed in before it ends there
   // (index.tsx storeSessionToken). 90 days: the longest a session can live.
-  hub.post("/account/logout", (c) => {
+  hub.post("/account/logout", async (c) => {
+    // Server-side first (best effort, sign-out.ts): Core ends ALL of this customer's sessions, so every store (custom domains too) and any copied
+    // token stop working. The cookie and the marker below are set whether or not Core answers.
+    await revokeSessionsBestEffort(c.env, [getCookie(c, "sedra_ct")], waitUntilOf(c))
     deleteCookie(c, "sedra_ct", { path: "/account" })
     setCookie(c, SIGNED_OUT_COOKIE, String(Math.floor(Date.now() / 1000)), { ...COOKIE, path: "/", maxAge: SESSION_MAX_S })
     return c.redirect("/account/signin", 303)

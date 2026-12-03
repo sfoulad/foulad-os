@@ -63,6 +63,7 @@ const CUSTOMER_NOT_GATED: Record<string, string> = {
   "/foulad/customer/auth/handoff": "moves this session to another store with the same window (sf_since)",
   "/foulad/customer/auth/phone/config": "public phone sign-in configuration (no session)",
   "/foulad/customer/auth/phone/start": "sends a sign-in code (no session, no account data)",
+  "/foulad/customer/account/sessions/revoke": "sign-out: any session type may end the customer's own sessions; returns no account data",
 }
 /** Bodies that pass validation for routes whose gate runs inside the handler (links). */
 const BODY: Record<string, any> = {

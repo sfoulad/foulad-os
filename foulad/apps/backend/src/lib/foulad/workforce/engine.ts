@@ -287,8 +287,8 @@ function makeCtx(c: any, run: any, skill: SkillDef, tenant: TenantInfo, params: 
       try {
         const { executeNative } = require("../native-ai/execute")
         const { providerOf, storeOf } = require("../native-ai/run-assignment")
-        const out = await executeNative({ store: storeOf(c), provider: providerOf(c), tenant: { id: tenant.id, is_test_business: tenant.is_test }, env }, {
-          purpose: o.purpose, route: "cheapest", effort: "low", system: o.system, tools: [], messages: [{ role: "user", text: o.input }], max_output_tokens: o.max_output_tokens,
+        const out = await executeNative({ store: storeOf(c), provider: providerOf(c), tenant: { id: tenant.id, is_test_business: tenant.is_test, suspended: tenant.status === "suspended" }, env }, {
+          purpose: o.purpose, route: "lightweight", effort: "low", system: o.system, tools: [], messages: [{ role: "user", text: o.input }], max_output_tokens: o.max_output_tokens,
           output_schema: o.output_schema, trigger: { type: "system", id: `workforce:${skill.key}` }, specialist: skill.specialist, request_id: run.id,
         })
         const r = out.run

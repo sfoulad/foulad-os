@@ -153,22 +153,43 @@ export function compatItem<T extends Record<string, any>>(item: T): T {
 }
 
 /**
- * Unread and requires_action counts per group (specialist or tenant) for the caller only. One grouped query over the
- * caller's unread or action-required rows (index user_id, read_at).
+ * The summary query. The caller's user_id is always bound first. `tenantId` (optional) scopes to one business exactly as
+ * the list's `tenant_id` filter does: "account" selects account-level rows, any other id matches only that tenant, so an
+ * unknown or foreign id matches none of the caller's rows and yields empty totals. Test businesses stay hidden (`hideTest`).
  */
-export async function inboxSummary(c: C, userId: string, groupBy: "specialist" | "tenant", o: { hideTest?: boolean } = {}) {
-  if (!userId) throw new FouladError("unauthenticated", "Sign in required")
-  const { ContainerRegistrationKeys } = require("@medusajs/framework/utils")
+export function summarySql(userId: string, groupBy: "specialist" | "tenant", o: { hideTest?: boolean; tenantId?: string } = {}) {
   const col = groupBy === "specialist" ? `coalesce(specialist, data->>'specialist')` : `tenant_id`
-  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
-    `select ${col} as grp,
+  const params: any[] = [userId]
+  let scope = ""
+  if (o.tenantId !== undefined) {
+    if (o.tenantId === "account") scope = " and tenant_id is null"
+    else { scope = " and tenant_id = ?"; params.push(o.tenantId) }
+  }
+  const sql = `select ${col} as grp,
             count(*) filter (where read_at is null)::int as unread,
             count(*) filter (where requires_action and action_resolved_at is null)::int as requires_action
        from foulad_app_notification
-      where deleted_at is null and user_id = ? and (read_at is null or (requires_action and action_resolved_at is null))${o.hideTest ? ` and (tenant_id is null or tenant_id not in (${TEST_TENANTS_SQL}))` : ""}
-      group by 1`,
-    [userId]
-  )
+      where deleted_at is null and user_id = ? and (read_at is null or (requires_action and action_resolved_at is null))${scope}${o.hideTest ? ` and (tenant_id is null or tenant_id not in (${TEST_TENANTS_SQL}))` : ""}
+      group by 1`
+  return { sql, params }
+}
+
+/** Optional `tenant_id` of the summary request (same shape as the list's). */
+export function summaryTenantOf(q: Record<string, any>): string | undefined {
+  const p = z.string().min(1).max(100).optional().safeParse(q?.tenant_id)
+  if (!p.success) throw new FouladError("invalid_input", "tenant_id must be a non-empty string")
+  return p.data
+}
+
+/**
+ * Unread and requires_action counts per group (specialist or tenant) for the caller only. One grouped query over the
+ * caller's unread or action-required rows (index user_id, read_at).
+ */
+export async function inboxSummary(c: C, userId: string, groupBy: "specialist" | "tenant", o: { hideTest?: boolean; tenantId?: string } = {}) {
+  if (!userId) throw new FouladError("unauthenticated", "Sign in required")
+  const { ContainerRegistrationKeys } = require("@medusajs/framework/utils")
+  const { sql, params } = summarySql(userId, groupBy, o)
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(sql, params)
   const groups = (rows as any[])
     .map((r) => ({
       key: groupBy === "specialist" ? (r.grp && (SPECIALIST_KEYS as string[]).includes(r.grp) ? r.grp : "general") : r.grp ?? "account",

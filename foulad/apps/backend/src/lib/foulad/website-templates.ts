@@ -5,6 +5,7 @@ import { tenantCategoryIds, scopedProductIds } from "./scope"
 import { listOptions } from "./capabilities/delivery"
 import { offlineConfig } from "./offline-payments"
 import { FouladError } from "./errors"
+import { numeralsOfTenant } from "./numerals"
 import { deliveryFeature, pickupFeature } from "./website-claims"
 import { activeModules } from "./business-modules"
 import { manifestOf, presetOf, sedraBranding, sedraSections, starterSections, SEDRA_THEME_ID } from "./themes"
@@ -63,7 +64,7 @@ export async function professionalDraft(c: C, tenantId: string, o: DraftOptions 
 
   const features: any[] = []
   if (delivery.length) {
-    features.push(deliveryFeature(delivery, cur))
+    features.push(deliveryFeature(delivery, cur, numeralsOfTenant(t)))
     facts.push(`delivery options (${delivery.length})`)
   }
   if (pickup.length) {

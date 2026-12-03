@@ -32,7 +32,8 @@ afterEach(() => { for (const k of FLAG_KEYS) { if (saved[k] === undefined) delet
 const flagsOff = () => { for (const k of ["SEDRA_LIVING_OFFICE", "SEDRA_BUSINESS_WORKSPACE"]) delete process.env[k] }
 
 const ACTIVE = { deployed_sha: SHA, core_checks: { passed_at: "2026-11-30T08:00:00Z" }, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-11-30T09:00:00Z" }
-const OPEN = { enabled: true, allowed_tenants: ["ten_a"], office_activations: { ten_a: ACTIVE }, period_credit_usd_e4: 1_000_000 }
+const GATE = { sha: "abc1234", passed: true, checked_at: "2026-12-03T08:00:00Z" }
+const OPEN = { enabled: true, allowed_tenants: ["ten_a"], office_activations: { ten_a: ACTIVE }, office_build_gate: GATE, period_credit_usd_e4: 1_000_000 }
 const real = (n = 1) => new FakeProvider(Array.from({ length: n }, () => ({ usage: { input_tokens: 100, output_tokens: 200 }, text: "Weekly cash summary saved" })), { simulated: false })
 
 /** The fakes, plus what the real pipeline needs (tenant lookup, audit, idempotency ledger). */
@@ -170,8 +171,8 @@ describe("review 2: assistants cannot steer Sedra AI or workflow assignments", (
 
 describe("review 3: activation is bound to the running build and to the owner", () => {
   const harness = (activation: any) => {
-    const ctl: any[] = [{ id: "c1", key: "global", version: 1, office_activations: { ten_a: activation } }]
-    const mod = { listAiExecutionControls: async () => ctl, createAiExecutionControls: async (d: any) => { const r = { id: "c1", ...d }; ctl.push(r); return r }, updateAiExecutionControls: async (d: any) => Object.assign(ctl[0], d) }
+    const ctl: any[] = [{ id: "c1", key: "global", version: 1, office_activations: { ten_a: activation } }, { id: "g1", key: "office_build_gate", office_activations: { gate: GATE } }]
+    const mod = { listAiExecutionControls: async (f: any) => ctl.filter((r: any) => !f?.key || r.key === f.key), createAiExecutionControls: async (d: any) => { const r = { id: "c1", ...d }; ctl.push(r); return r }, updateAiExecutionControls: async (d: any) => Object.assign(ctl[0], d) }
     const tenants = { listTenants: async () => [{ id: "ten_a", handle: "qa-shop" }], retrieveTenant: async () => ({ id: "ten_a", handle: "qa-shop" }) }
     return { ctl, c: { resolve: (k: string) => (k === AI_EXECUTION_MODULE ? mod : k === TENANT_MODULE ? tenants : k === "foulad_tenant" ? tenants : undefined) } }
   }
@@ -207,14 +208,31 @@ describe("review 3: activation is bound to the running build and to the owner", 
     expect(control.isOwnerActor("user_owner", {})).toBe(false)
   })
 
-  it("a new deploy (different SHA) clears the activation until the steps are repeated", async () => {
-    expect(control.officeActivated({ office_activations: { ten_a: ACTIVE } }, "ten_a", { ...FLAGS_ON })).toBe(true)
-    expect(control.officeActivated({ office_activations: { ten_a: ACTIVE } }, "ten_a", { ...FLAGS_ON, FOULAD_BUILD_SHA: "fedcba9" })).toBe(false)
-    expect(control.officeActivated({ office_activations: { ten_a: ACTIVE } }, "ten_a", { ...FLAGS_ON, FOULAD_BUILD_SHA: undefined })).toBe(false)
+  it("a deploy (different SHA) keeps an activated business active when that build's checks pass; failing or unknown builds serve nobody", async () => {
+    const ctl = { office_activations: { ten_a: ACTIVE } }
+    const gate = (sha: string, passed = true) => ({ ...ctl, office_build_gate: { sha, passed, checked_at: "2026-12-03T08:00:00Z" } })
+    expect(control.officeActivated(gate(SHA), "ten_a", { ...FLAGS_ON })).toBe(true)
+    // New build: the stored activation (made on the old SHA) is kept once the new build's gate passes ...
+    expect(control.officeActivated(gate("fedcba9"), "ten_a", { ...FLAGS_ON, FOULAD_BUILD_SHA: "fedcba9" })).toBe(true)
+    // ... and nobody is served while the gate for the running build is missing (old SHA), failed, or the SHA is unknown.
+    expect(control.officeActivated(gate(SHA), "ten_a", { ...FLAGS_ON, FOULAD_BUILD_SHA: "fedcba9" })).toBe(false)
+    expect(control.officeActivated(gate("fedcba9", false), "ten_a", { ...FLAGS_ON, FOULAD_BUILD_SHA: "fedcba9" })).toBe(false)
+    expect(control.officeActivated(gate(SHA), "ten_a", { ...FLAGS_ON, FOULAD_BUILD_SHA: undefined })).toBe(false)
+    expect(control.officeActivated(ctl, "ten_a", { ...FLAGS_ON })).toBe(false) // never checked: closed
+    expect(control.officeActivated(gate(SHA), "ten_a", { ...FLAGS_ON, SEDRA_LIVING_OFFICE: undefined })).toBe(false) // release flag off
+    // Recording the Core checks or the later steps no longer depends on the build they were made on.
     process.env.FOULAD_BUILD_SHA = "fedcba9"
     process.env.SEDRA_OWNER_ACTOR_IDS = "user_owner"
     const { c } = harness({ ...CHECKED, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11" })
-    await expect(setControl(c, "user_owner", { if_version: 1, activation: { tenant_id: "ten_a", owner_approve: true } })).rejects.toMatchObject({ details: { reason: "stale_core_checks" } })
+    const v = await setControl(c, "user_owner", { if_version: 1, activation: { tenant_id: "ten_a", owner_approve: true } })
+    expect(v.office_activations.ten_a).toMatchObject({ owner_approved_by: "user_owner", active: false }) // gate row is for the old build
+  })
+
+  it("explicit deactivation ends an activation, and only that", async () => {
+    process.env.SEDRA_OWNER_ACTOR_IDS = "user_owner"
+    const { c } = harness({ ...CHECKED, apple_confirmed_at: "2026-11-30T08:30:00Z", apple_build: "11", owner_approved_by: "user_owner", owner_approved_at: "2026-11-30T09:00:00Z" })
+    expect((await setControl(c, "user_owner", { if_version: 1, enabled: true })).office_activations.ten_a).toMatchObject({ active: true })
+    expect((await setControl(c, "user_admin", { if_version: 2, activation: { tenant_id: "ten_a", deactivate: true } })).office_activations).toEqual({})
   })
 })
 
