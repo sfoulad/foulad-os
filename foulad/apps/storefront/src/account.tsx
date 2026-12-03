@@ -338,6 +338,9 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
   })
   // Apple, Google and the central Sedra account: sign in at sedra.one/account, come back with a one-time code.
   app.get("/account/via/:provider", async (c) => {
+    // The one automatic restart from /account/sso: if the marker it set did not come back, this browser is not keeping the
+    // store's cookies (the verifier would be lost again), so stop here instead of redirecting until the browser gives up.
+    if (c.req.query("retry") === "1" && getCookie(c, SSO_RETRY_COOKIE) !== "1") return c.redirect("/account/login?error=1", 303)
     const { store } = await d.context(c)
     const { verifier, challenge } = await pkce()
     setCookie(c, "fos_pkce", verifier, { ...COOKIE, path: "/", maxAge: 600 })
@@ -383,7 +386,7 @@ export function storeAccountRoutes(app: Hono<{ Bindings: Env }>, d: StoreDeps) {
     console.log(JSON.stringify({ event: "store_sso_failed", reason, retried }))
     if (!retried && SSO_RETRYABLE.has(reason)) {
       setCookie(c, SSO_RETRY_COOKIE, "1", { ...COOKIE, path: "/", maxAge: 120 })
-      return c.redirect("/account/via/sedra", 303)
+      return c.redirect("/account/via/sedra?retry=1", 303)
     }
     if (retried) deleteCookie(c, SSO_RETRY_COOKIE, { path: "/" })
     return c.redirect("/account/login?error=1", 303)

@@ -13,11 +13,11 @@ const cookie = (r, name) => r.headers.getSetCookie().find((c) => c.startsWith(`$
 test("no verifier in this browser: no exchange is sent and the store restarts the sign-in once from here", async () => {
   const sf = await storefront()
   const r = await sf.get("/account/sso?code=one-time")
-  assert.equal(r.status, 303); assert.equal(r.location, "/account/via/sedra")
+  assert.equal(r.status, 303); assert.equal(r.location, "/account/via/sedra?retry=1")
   assert.equal(exchanges(sf).length, 0, "an empty verifier is never sent")
   assert.match(cookie(r, "fos_sso_retry"), /^fos_sso_retry=1;.*Max-Age=120/)
   // The restart sets a fresh verifier in this browser and asks the central page, which already holds this browser's session.
-  const again = await sf.get(r.location)
+  const again = await sf.get(r.location, { cookie: "fos_sso_retry=1" })
   assert.equal(again.status, 302)
   assert.match(cookie(again, "fos_pkce"), /^fos_pkce=[A-Za-z0-9_-]{43};/)
   const u = new URL(again.location)
@@ -28,7 +28,7 @@ test("a refused code (verifier replaced, code already used) restarts once; a sec
   for (const reason of ["code_mismatch", "invalid_code"]) {
     const sf = await storefront(); sf.backend.exchangeError = reason
     const first = await sf.get("/account/sso?code=one-time", { cookie: "fos_pkce=verifier" })
-    assert.equal(first.location, "/account/via/sedra", reason)
+    assert.equal(first.location, "/account/via/sedra?retry=1", reason)
     const second = await sf.get("/account/sso?code=one-time", { cookie: "fos_pkce=verifier; fos_sso_retry=1" })
     assert.equal(second.location, "/account/login?error=1", reason)
     assert.match(cookie(second, "fos_sso_retry"), /Max-Age=0/)
@@ -46,4 +46,13 @@ test("a signed-out session is not retried; a good return signs in and clears the
   assert.ok(cookie(good, "fos_ct"))
   assert.equal(exchanges(ok)[0].body.code_verifier, "verifier")
   assert.match(cookie(good, "fos_sso_retry"), /Max-Age=0/)
+})
+
+test("a browser that does not keep the store's cookies is stopped after one restart (no redirect loop)", async () => {
+  const sf = await storefront()
+  const r = await sf.get("/account/via/sedra?retry=1")
+  assert.equal(r.status, 303); assert.equal(r.location, "/account/login?error=1")
+  assert.equal(cookie(r, "fos_pkce"), undefined, "no new sign-in is started")
+  const ok = await sf.get("/account/via/sedra?retry=1", { cookie: "fos_sso_retry=1" })
+  assert.equal(ok.status, 302); assert.match(ok.location, /^https:\/\/sedra\.one\/account\/authorize\?/)
 })

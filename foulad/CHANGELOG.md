@@ -6,6 +6,25 @@
 - **Official buttons.** Google appears with Google's own web branding (the four-colour "G", white on light and #131314 on dark, Roboto) and Apple as the Sign in with Apple button (black on light, white on dark). They are drawn inline: no image, font or script is loaded. They also replace the old text-glyph buttons on the earlier (flag off) login page; its other entries and behaviour are unchanged. English and Arabic (right-to-left, logos never mirrored), mobile and desktop, light, dark and system appearance.
 - **Checkout sign-in page.** A signed-out shopper who selects checkout now sees a dedicated sign-in page before being asked for any customer, delivery or payment detail, with every method Core reports operational. **Continue as guest** appears only when the merchant explicitly permits guest checkout (it opens `/checkout/guest`, which sets a one-hour cookie that only chooses the screen; Core still enforces the policy at completion). After signing in the shopper returns to checkout with the cart kept and saved details and addresses prefilled; a signed-in shopper goes straight to checkout. The earlier inline sign-in block above the details form is removed. With customer authentication v2 off, checkout is unchanged.
 
+## Unreleased (storefront: the sign-in restart stops when the browser keeps no store cookies)
+
+- Storefront (Mac Guardian S1 on #205): the one automatic restart from `/account/sso` goes to `/account/via/sedra?retry=1`;
+  if the restart marker did not come back (the browser keeps the central session but not the store's cookies), the store
+  shows the sign-in page at once instead of redirecting until the browser's limit.
+
+## Unreleased (phone verification: never offered to an app build that cannot do it)
+
+- Core, `GET /sedra/app/me/phone`: `providers` is `[]` for a request without `X-Sedra-Client`, or from iOS before Build 18
+  (`X-Sedra-App-Build`, app-client.ts). Sedra iOS Builds 15 to 17 enable a Send Code button that cannot work whenever the
+  list is non-empty, so turning on phone verification (`SEDRA_PHONE_VERIFICATION=1`) no longer shows them a dead option.
+  Build 18 sends `X-Sedra-Client: ios` and `X-Sedra-App-Build: 18`. The headers only hide options; `required` and the
+  `verify_phone` routing are unchanged. Additive: `recaptcha.ios_site_key` in the phone `config` endpoints
+  (`SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY`, null when unset), so the app does not compile the key in.
+
+## Unreleased (customer tokens: one clock reading)
+
+- Core: `mintCustomerToken` reads the clock once and uses it for `iat`, `auth_time` (on a fresh sign-in) and the session lifetime. Before, `auth_time` and `iat` came from two readings and differed by a second when a second boundary fell between them, which made the D15 unit test fail intermittently in CI. New regression test forces that boundary. No contract change.
+
 ## Unreleased (storefront: the Sedra sign-in standard at checkout)
 
 - Storefront, customer authentication v2 (owner, 2026-12-03: mobile number with a one-time code, Google and Apple on every storefront, marketplace, custom domain and theme): a shopper who is not signed in now sees **Continue with mobile number**, **Continue with Google** and **Continue with Apple** directly at checkout (only the methods Core reports live for the cart), each returning to the same checkout. The guest form follows under "or check out as a guest" only when the cart's checkout policy allows guests; otherwise nothing else is offered. Signed-in customers see no sign-in choices. One implementation for every theme. Regression: `test/signin-standard.test.mjs` (checkout EN and AR, guest allowed or not, live methods only, signed in, store sign-in entry points, every theme manifest). With v2 off, nothing changes.
