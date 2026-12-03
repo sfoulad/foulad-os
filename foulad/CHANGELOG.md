@@ -1,5 +1,14 @@
 # Sedra changelog
 
+## Unreleased (phone verification: never offered to an app build that cannot do it)
+
+- Core, `GET /sedra/app/me/phone`: `providers` is `[]` for a request without `X-Sedra-Client`, or from iOS before Build 18
+  (`X-Sedra-App-Build`, app-client.ts). Sedra iOS Builds 15 to 17 enable a Send Code button that cannot work whenever the
+  list is non-empty, so turning on phone verification (`SEDRA_PHONE_VERIFICATION=1`) no longer shows them a dead option.
+  Build 18 sends `X-Sedra-Client: ios` and `X-Sedra-App-Build: 18`. The headers only hide options; `required` and the
+  `verify_phone` routing are unchanged. Additive: `recaptcha.ios_site_key` in the phone `config` endpoints
+  (`SEDRA_PHONE_RECAPTCHA_IOS_SITE_KEY`, null when unset), so the app does not compile the key in.
+
 ## Unreleased (customer tokens: one clock reading)
 
 - Core: `mintCustomerToken` reads the clock once and uses it for `iat`, `auth_time` (on a fresh sign-in) and the session lifetime. Before, `auth_time` and `iat` came from two readings and differed by a second when a second boundary fell between them, which made the D15 unit test fail intermittently in CI. New regression test forces that boundary. No contract change.
