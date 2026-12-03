@@ -21,10 +21,10 @@ When #45 merges, its own copies of the personalisation capabilities and defaults
 
 | key | default_name en / ar | role en / ar |
 | --- | --- | --- |
-| manager | Khalid / خالد | Business Operations / العمليات |
+| manager | Khalid / خالد | Business Operations Manager / مدير العمليات |
 | sales | Sara / سارة | Sales / المبيعات |
 | finance | Zain / زين | Finance / المالية |
-| inventory | Ali / علي | Inventory / المخزون |
+| inventory | Ali / علي | Operations & Inventory / العمليات والمخزون |
 | marketing | Noor / نور | Marketing / التسويق |
 | support | Maryam / مريم | Customer Support / دعم العملاء |
 
@@ -34,6 +34,16 @@ When #45 merges, its own copies of the personalisation capabilities and defaults
   merchant-editable.
 - Default looks (`look:v1:…`) follow #47.
 - Renaming never touches keys, roles, skills, permissions or assignment history.
+- These are the permanent default identities (owner decision 2026-12-02). Routing, storage, filters and permissions
+  use the key only, never a name or a role title.
+- **Availability** (additive `availability` on every identity: `{ reachable: "24/7", visual_presence: "business_hours" | "always" }`):
+  every specialist is reachable 24/7; only `manager` has `visual_presence: "business_hours"` (its VISUAL office
+  presence follows the business's configured working hours; it still answers and works around the clock). Core has
+  no structured working-hours setting yet (deferred to Build 17), so until then the manager is shown in the office
+  24/7; free-text `opening_hours` is never parsed. All others
+  are `always`. Core never emits an away, break or idle-presence state, and no random office activity.
+  `workforce.specialists.status` `activity.state` (working, queued, attention, idle) describes real runs and open work
+  only; it is not presence.
 
 ## API
 
