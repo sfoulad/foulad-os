@@ -93,3 +93,11 @@ export async function providersFor(c: C, actor: { memberships?: Record<string, u
   const member = Object.keys(actor.memberships ?? {}).some((id) => liveBusinessAllowed({ id }, env))
   return withLiveModes(catalog, member ? { id: "member" } : null, { ...env, SEDRA_LIVE_PAYMENTS_BUSINESSES: "member", SEDRA_LIVE_PAYMENTS_ENABLED: env.SEDRA_LIVE_PAYMENTS_ENABLED })
 }
+
+/** Audit row for a platform-admin live account change, written BEFORE the change; a failed write throws so nothing changes. */
+export const auditLiveAccountChange = (c: C, actor: { type: string; id: string }, action: "enable" | "disable", accountId: string, reason: string) => async (tenantId: string) => {
+  await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
+    actor_type: actor.type, actor_id: actor.id, tenant_id: tenantId, capability: `payments.live_account.${action}`, action_class: "sensitive",
+    status: "success", channel: "app", duration_ms: 0, input_redacted: { id: accountId, reason } as any,
+  })
+}

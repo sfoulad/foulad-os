@@ -176,7 +176,7 @@ export async function verifyAccount(c: C, tenantId: string, id: string, actor: s
   return { verified: true, account: view(u) }
 }
 
-export async function setEnabled(c: C, tenantId: string, id: string, actor: string, enabled: boolean, opts: { admin?: boolean } = {}) {
+export async function setEnabled(c: C, tenantId: string, id: string, actor: string, enabled: boolean, opts: { admin?: boolean; beforeChange?: (tenantId: string) => Promise<void> } = {}) {
   const a = await own(c, tenantId, id)
   const def = providerOf(a.provider)!
   if (enabled) {
@@ -186,6 +186,8 @@ export async function setEnabled(c: C, tenantId: string, id: string, actor: stri
     if (a.mode === "live" && !opts.admin) throw new FouladError("forbidden", "Live payments are turned on by Sedra after the provider verifies this business", { reason: "live_enable_admin_only" })
     if (!["verified", "disabled"].includes(a.status) || !a.verified_at) throw new FouladError("conflict", "Verify the account before enabling it", { reason: "not_verified" })
   }
+  // Q1: the audit row is written first; if it fails, nothing changes.
+  await opts.beforeChange?.(a.tenant_id)
   const u = await svc(c).updateMerchantPaymentAccounts({ id: a.id, status: enabled ? "enabled" : a.verified_at ? "disabled" : a.status, enabled_at: enabled ? new Date() : null })
   await event(c, a, enabled ? "enabled" : "disabled", actor)
   return view(u)
@@ -294,23 +296,23 @@ export const providerCatalogIds = () => PROVIDERS.map((p) => p.id)
  * Platform admin: enables a verified LIVE account (D18). Needs the live allowlist (switch and tenant id) and a configured
  * cap. Idempotent: an already enabled account is returned unchanged. Returns the tenant for the caller's audit row.
  */
-export async function adminEnableLiveAccount(c: C, id: string, actor: string, reason: string) {
+export async function adminEnableLiveAccount(c: C, id: string, actor: string, reason: string, beforeChange?: (tenantId: string) => Promise<void>) {
   const [a] = await svc(c).listMerchantPaymentAccounts({ id }, { take: 1 })
   if (!a || a.status === "removed") throw new FouladError("not_found", "Payment account not found")
   if (a.mode !== "live") throw new FouladError("conflict", "Only live accounts are enabled here", { reason: "not_live_account" })
   if (a.status === "enabled") return { tenant_id: a.tenant_id as string, already_enabled: true, account: view(a) }
   if (liveCapMinor("bhd") === null) throw new FouladError("forbidden", "Live payments are not available: no valid live amount cap is configured", { reason: "live_cap_not_configured" })
-  const account = await setEnabled(c, a.tenant_id, id, actor, true, { admin: true })
+  const account = await setEnabled(c, a.tenant_id, id, actor, true, { admin: true, beforeChange })
   await event(c, a, "live_enabled", actor, { reason })
   return { tenant_id: a.tenant_id as string, already_enabled: false, account }
 }
 
 /** Platform admin: disables any account. Never blocked by the live gates (switching off must always work). */
-export async function adminDisableAccount(c: C, id: string, actor: string, reason: string) {
+export async function adminDisableAccount(c: C, id: string, actor: string, reason: string, beforeChange?: (tenantId: string) => Promise<void>) {
   const [a] = await svc(c).listMerchantPaymentAccounts({ id }, { take: 1 })
   if (!a || a.status === "removed") throw new FouladError("not_found", "Payment account not found")
   if (a.status !== "enabled") return { tenant_id: a.tenant_id as string, already_disabled: true, account: view(a) }
-  const account = await setEnabled(c, a.tenant_id, id, actor, false, { admin: true })
+  const account = await setEnabled(c, a.tenant_id, id, actor, false, { admin: true, beforeChange })
   await event(c, a, "admin_disabled", actor, { reason })
   return { tenant_id: a.tenant_id as string, already_disabled: false, account }
 }

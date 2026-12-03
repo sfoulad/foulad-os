@@ -1,7 +1,7 @@
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { MERCHANT_PAYMENTS_MODULE } from "../../../modules/merchant-payments"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
-import { assertLiveAmountWithinCap, assertLiveModeAllowed, auditLiveSession, liveBusinessAllowed, liveCapMinor, providersFor, withLiveModes } from "../live-payments"
+import { auditLiveAccountChange, assertLiveAmountWithinCap, assertLiveModeAllowed, auditLiveSession, liveBusinessAllowed, liveCapMinor, providersFor, withLiveModes } from "../live-payments"
 import { adminDisableAccount, adminEnableLiveAccount, createAccount, setEnabled } from "../merchant-payments"
 import { catalog } from "../payment-providers"
 
@@ -212,6 +212,27 @@ describe("admin enable / disable of live accounts", () => {
     on("t_test", "1.000")
     expect(await reason(adminEnableLiveAccount(world(ACC({ tenant_id: "t_test" })).c, "mpa_1", "a", "r"))).toBe("test_business_sandbox_only")
     expect(await reason(adminEnableLiveAccount(world(null).c, "mpa_x", "a", "r"))).toBe("Payment account not found")
+  })
+  it("Q1: the audit row is written before the change; if the audit write fails, no change is made (enable and disable)", async () => {
+    on("t_store", "1.000")
+    const failing = { resolve: (k: string) => k === AGENT_GOVERNANCE_MODULE ? { createAuditLogs: async () => { throw new Error("audit down") } } : undefined }
+    const en = world(ACC())
+    await expect(adminEnableLiveAccount(en.c, "mpa_1", "user:admin", "r", auditLiveAccountChange(failing, { type: "user", id: "u1" }, "enable", "mpa_1", "r"))).rejects.toThrow("audit down")
+    expect(en.updates).toHaveLength(0)
+    expect(en.events).toHaveLength(0)
+    const dis = world(ACC({ status: "enabled" }))
+    await expect(adminDisableAccount(dis.c, "mpa_1", "user:admin", "r", auditLiveAccountChange(failing, { type: "user", id: "u1" }, "disable", "mpa_1", "r"))).rejects.toThrow("audit down")
+    expect(dis.updates).toHaveLength(0)
+  })
+  it("Q1: on success the audit row exists and precedes the update", async () => {
+    on("t_store", "1.000")
+    const order: string[] = []
+    const w = world(ACC())
+    const upd = w.c.resolve(MERCHANT_PAYMENTS_MODULE).updateMerchantPaymentAccounts
+    w.c.resolve(MERCHANT_PAYMENTS_MODULE).updateMerchantPaymentAccounts = async (u: any) => { order.push("update"); return upd(u) }
+    const auditC = { resolve: () => ({ createAuditLogs: async (r: any) => { order.push(`audit:${r.capability}`) } }) }
+    await adminEnableLiveAccount(w.c, "mpa_1", "user:admin", "r", auditLiveAccountChange(auditC, { type: "user", id: "u1" }, "enable", "mpa_1", "r"))
+    expect(order).toEqual(["audit:payments.live_account.enable", "update"])
   })
   it("a merchant (non-admin) can no longer enable a live account", async () => {
     on("t_store", "1.000")
