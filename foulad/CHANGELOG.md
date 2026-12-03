@@ -1,5 +1,10 @@
 # Sedra changelog
 
+## Unreleased (Build 16 Core follow-ups: notification summary scope, Arabic digits)
+
+- Core, additive: `GET /sedra/app/notifications/summary` (and `/foulad`) accepts an optional `tenant_id` (`ten_...` or `account`) and scopes the counts to that business, for the caller's own items only; an unknown or foreign id gives empty totals (the list's empty page); without it, unchanged. `docs/app-api.md` now states the stable list and summary contract. Not yet deployed.
+- Core, Arabic customer text: money in Core-generated Arabic text (the D15 checkout total-changed 409 message and its `changes[]`, the generated website's "Delivery from" claim) uses Western digits by default and Arabic-Indic digits only when the business's `settings.numerals` is `arab`; BHD keeps 3 decimals and an ASCII ".". Previously always Arabic-Indic.
+
 ## Unreleased (currency precision for every money input; Core and storefront, additive)
 
 - Core: one currency-precision table (`CURRENCY_DECIMALS` / `currencyDecimals` in `money-precision.ts`, ISO 4217 minor units: BHD, KWD, OMR, JOD, TND, LYD, IQD 3; JPY, KRW and the other zero-decimal currencies 0; SAR, AED, QAR, USD and the rest 2) now feeds validation and display formatting. Payment gateway amount formatting and signed provider strings are unchanged (they keep their own provider-specific rule). Newly written amounts are checked against the business currency in `catalog.products.create`, `catalog.variants.create/update`, `catalog.prices.bulk_update`, `delivery.options.create/update`, `bookings.services.upsert` (price, fixed deposit, fixed cancellation fee; currency is optional on update and defaults to bhd only on create, and an update never overwrites the stored currency), `orders.refund`, `promotions.create` (fixed discounts), offline payments (including the dry run) and expenses. Error is the existing `invalid_input` with `details.reason: "too_many_decimals"` (plus `decimals`, `currency_code`, `field`). On update only a CHANGED value is checked: a value equal to the stored one passes, and stored and historical amounts are never rounded or rewritten.
