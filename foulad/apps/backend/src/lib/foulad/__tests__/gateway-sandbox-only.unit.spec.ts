@@ -32,7 +32,7 @@ describe("live gateway initiatePayment (S4)", () => {
     tenantDown = false
     audits.length = 0
     process.env.SEDRA_LIVE_PAYMENTS_ENABLED = "1"
-    process.env.SEDRA_LIVE_PAYMENTS_BUSINESSES = "real-shop,qa-shop" // D18: a listed business with a cap of 5.000
+    process.env.SEDRA_LIVE_PAYMENTS_BUSINESSES = "ten_real,ten_test" // D18: a listed business with a cap of 5.000
     process.env.SEDRA_LIVE_PAYMENT_MAX = "5.000"
     enabledAccount.mockClear()
     fetchMock = jest.fn(async () => ({ status: 200, ok: true, text: async () => JSON.stringify({ id: "chg_1", status: "INITIATED", transaction: { url: "https://checkout.tap.company/x" } }) }))
@@ -53,7 +53,7 @@ describe("live gateway initiatePayment (S4)", () => {
   afterAll(() => { delete process.env.SEDRA_LIVE_PAYMENTS_ENABLED; delete process.env.SEDRA_LIVE_PAYMENTS_BUSINESSES; delete process.env.SEDRA_LIVE_PAYMENT_MAX })
   it("D18: a real business that is not on the allowlist is refused before any account lookup or provider call", async () => {
     sessionTenant = "ten_real"
-    process.env.SEDRA_LIVE_PAYMENTS_BUSINESSES = "someone-else"
+    process.env.SEDRA_LIVE_PAYMENTS_BUSINESSES = "ten_someone_else"
     await expect(start()).rejects.toMatchObject({ details: { reason: "live_payments_not_authorized" } })
     expect(enabledAccount).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
@@ -69,6 +69,12 @@ describe("live gateway initiatePayment (S4)", () => {
     sessionTenant = "ten_real"
     process.env.SEDRA_LIVE_PAYMENT_MAX = "4.999"
     await expect(start()).rejects.toMatchObject({ details: { reason: "live_amount_over_cap" } })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(audits).toHaveLength(0)
+  })
+  it("P1: a live charge in a currency other than BHD is refused before the provider is called", async () => {
+    sessionTenant = "ten_real"
+    await expect((new (TapProvider as any)({}, {}).initiatePayment({ amount: 1, currency_code: "usd", data: { return_url: "https://shop.sedra.one/done" }, context: { idempotency_key: "payses_USD" } }))).rejects.toMatchObject({ details: { reason: "live_currency_not_supported" } })
     expect(fetchMock).not.toHaveBeenCalled()
     expect(audits).toHaveLength(0)
   })
@@ -92,7 +98,7 @@ describe("sandbox gateway initiatePayment (real businesses never take sandbox pa
     tenantDown = false
     audits.length = 0
     process.env.SEDRA_LIVE_PAYMENTS_ENABLED = "1"
-    process.env.SEDRA_LIVE_PAYMENTS_BUSINESSES = "real-shop,qa-shop" // D18: a listed business with a cap of 5.000
+    process.env.SEDRA_LIVE_PAYMENTS_BUSINESSES = "ten_real,ten_test" // D18: a listed business with a cap of 5.000
     process.env.SEDRA_LIVE_PAYMENT_MAX = "5.000"
     enabledAccount.mockClear()
     fetchMock = jest.fn(async () => ({ status: 200, ok: true, text: async () => JSON.stringify({ id: "chg_1", status: "INITIATED", transaction: { url: "https://sandbox.tap.company/x" } }) }))

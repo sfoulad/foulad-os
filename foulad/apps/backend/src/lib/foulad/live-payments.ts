@@ -7,9 +7,10 @@ import { assertNotTestLive } from "./sandbox-only"
 /**
  * Controlled live payments (owner-approved D18). Live collection needs ALL of:
  *   1. SEDRA_LIVE_PAYMENTS_ENABLED=1 (platform switch),
- *   2. the business handle or id in SEDRA_LIVE_PAYMENTS_BUSINESSES (comma list; empty or unset = none),
+ *   2. the business TENANT ID in SEDRA_LIVE_PAYMENTS_BUSINESSES (comma list; empty or unset = none). Ids only: a
+ *      released handle could be taken by another business,
  *   3. SEDRA_LIVE_PAYMENT_MAX: a per-transaction cap in the order currency's major units (unset or invalid = no
- *      live charge at all, fail closed),
+ *      live charge at all, fail closed). One number for every currency, so live charges are BHD only for now,
  * and the business must not be a test business. Sandbox is never affected.
  */
 type C = any
@@ -18,9 +19,15 @@ const parseList = (raw: string | undefined) => (raw ?? "").split(",").map((s) =>
 
 export const liveSwitchOn = () => process.env.SEDRA_LIVE_PAYMENTS_ENABLED === "1"
 
-/** True only when the platform switch is on and the business (handle or id) is on the allowlist. */
+/** True only when the platform switch is on and the business's tenant id is on the allowlist (handles never match). */
 export const liveBusinessAllowed = (t: { id?: string | null; handle?: string | null }, env: Record<string, string | undefined> = process.env) =>
-  env.SEDRA_LIVE_PAYMENTS_ENABLED === "1" && parseList(env.SEDRA_LIVE_PAYMENTS_BUSINESSES).some((x) => x === String(t.id ?? "").toLowerCase() || x === String(t.handle ?? "").toLowerCase())
+  !!t.id && env.SEDRA_LIVE_PAYMENTS_ENABLED === "1" && parseList(env.SEDRA_LIVE_PAYMENTS_BUSINESSES).includes(String(t.id).toLowerCase())
+
+/** Provider catalog modes: "live" is listed only for a business that passes the allowlist (so Connect is off elsewhere). */
+export const withLiveModes = <T extends { modes: string[] }>(providers: T[], tenant: { id?: string | null } | null | undefined, env: Record<string, string | undefined> = process.env): T[] => {
+  const ok = !!tenant && liveBusinessAllowed(tenant, env)
+  return providers.map((p) => (ok ? p : { ...p, modes: p.modes.filter((m) => m !== "live") }))
+}
 
 const notAuthorized = (msg: string) => new FouladError("forbidden", msg, { reason: "live_payments_not_authorized" })
 
@@ -52,6 +59,8 @@ function amountMinor(amount: number, currency: string): bigint {
 /** Refuses a live charge above the cap, or any live charge while the cap is unset. Returns the configured cap string. */
 export function assertLiveAmountWithinCap(amount: number, currency: string, env: Record<string, string | undefined> = process.env): string {
   const raw = env.SEDRA_LIVE_PAYMENT_MAX
+  // P1: the cap is one number, so it can only mean one currency. Everything but BHD is refused until per-currency caps exist.
+  if (currency.toLowerCase() !== "bhd") throw new FouladError("forbidden", `Live payments are only available in BHD for now (not ${currency.toUpperCase()})`, { reason: "live_currency_not_supported", currency_code: currency.toLowerCase() })
   const cap = liveCapMinor(currency, raw)
   if (cap === null) throw new FouladError("forbidden", "Live payments are not available: no valid live amount cap is configured", { reason: "live_cap_not_configured" })
   if (!Number.isFinite(amount) || amountMinor(amount, currency) > cap) {
