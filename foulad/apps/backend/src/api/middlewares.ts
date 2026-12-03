@@ -279,8 +279,12 @@ export default defineMiddlewares({
     { matcher: "/store/customers/me", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
     { matcher: "/store/customers/me/addresses", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
     { matcher: "/store/customers/me/addresses/:address_id", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
-    // A revoked customer token (support recovery) is refused on the stock /store/customers/me routes too.
-    { matcher: "/store/customers/me*", middlewares: [storeCustomerTokenGuard] },
+    // Central customer session guard: a customer bearer token that predates the customer's "sessions valid after" marker (sign-out, or a
+    // support recovery) is refused 401 session_revoked on every store route (stock and Sedra's) and every customer account route, so a
+    // copied token dies with the sign-out and a store on a custom domain learns it on its next call. Not per route.
+    { matcher: "/store/*", middlewares: [storeCustomerTokenGuard] },
+    { matcher: "/sedra/customer/*", middlewares: [storeCustomerTokenGuard] },
+    { matcher: "/foulad/customer/*", middlewares: [storeCustomerTokenGuard] },
     // Profile photos are sent as base64 JSON (at most 2 MB decoded); everything else keeps the default limit.
     { matcher: "/sedra/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
     { matcher: "/foulad/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
