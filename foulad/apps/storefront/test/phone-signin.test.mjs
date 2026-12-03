@@ -77,3 +77,16 @@ test("connect-src allows the App Check token exchange host the Firebase SDK uses
   assert.ok(connect.split(" ").includes("https://content-firebaseappcheck.googleapis.com"), connect)
   assert.equal(FIREBASE_JS_VERSION, "12.0.0", "re-check the App Check host when the Firebase version changes")
 })
+
+test("hub pages keep a real Origin on same-origin form posts, and Origin null is still refused (sfoulad/sedra#181)", async () => {
+  // no-referrer made browsers send `Origin: null` on the page's own form POST, which the CSRF check refuses.
+  const page = await call("https://sedra.one/account/signin/phone", HUB_ENV)
+  assert.equal(page.headers.get("referrer-policy"), "same-origin")
+  const post = (origin) => call("https://sedra.one/account/signin/phone", HUB_ENV, { method: "POST", body: new URLSearchParams({ phone: "36000001" }), headers: { "content-type": "application/x-www-form-urlencoded", origin } })
+  const nul = await post("null")
+  assert.equal(nul.status, 403)
+  assert.match(await nul.text(), /Cross-site request blocked/)
+  const foreign = await post("https://evil.example")
+  assert.equal(foreign.status, 403)
+  assert.notEqual((await post("https://sedra.one")).status, 403)
+})
