@@ -1,5 +1,6 @@
 jest.mock("../scope", () => ({ TenantScope: { assertProduct: jest.fn() }, tenantCategoryIds: jest.fn(async () => []), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
-import { DATASET, Dataset, GCC, hijriOf, occurrencesIn, windowOf, countryOfTenant, syncOccurrences } from "../calendar"
+import { DATASET, Dataset, GCC, hijriOf, occurrencesIn, windowOf, countryOfTenant, syncOccurrences, createMerchantEvent, upcoming } from "../calendar"
+import { TENANT_MODULE } from "../../../modules/tenant"
 import { LIMITS, Overlay, PACKS, contrastRatio, isLive, onAccent, packOf, snapshotHash } from "../campaigns"
 import { getCapability, listCapabilities, listEnabledCapabilities } from "../capabilities"
 import { runCampaigns } from "../../../jobs/campaigns"
@@ -78,6 +79,38 @@ describe("Commerce Calendar dataset v1 (D5)", () => {
     await syncOccurrences(c, [{ ...ev("ramadan"), tenant_id: null }], now)
     expect(rows.length).toBe(before)
     expect(ram.starts_on).toBe("2027-02-09")
+  })
+
+  it("upcoming gives event_id only on the business's own (merchant) events, equal to the created id; null on Sedra events and the anniversary", async () => {
+    const T = "ten_1"
+    const events: any[] = [], occs: any[] = []
+    const match = (r: any, f: any) => Object.entries(f).every(([k, v]) => (v && typeof v === "object" && !Array.isArray(v) ? true : Array.isArray(v) ? v.includes(r[k]) : r[k] === v))
+    const svc = {
+      listCalendarPreferences: async () => [],
+      listCalendarEvents: async (f: any) => events.filter((r) => match(r, f)),
+      createCalendarEvents: async (d: any) => { const r = { id: `evt_${events.length + 1}`, ...d }; events.push(r); return r },
+      listCalendarOccurrences: async (f: any) => occs.filter((r) => match(r, f)),
+      createCalendarOccurrences: async (d: any) => { occs.push({ id: `occ_${occs.length + 1}`, ...d }); return d },
+      updateCalendarOccurrences: async () => ({}),
+    }
+    const tenantSvc = { retrieveTenant: async () => ({ id: T, timezone: "Asia/Bahrain", settings: { country: "BH" }, created_at: "2024-12-20T00:00:00Z", industry: null }) }
+    const c: any = { resolve: (k: string) => (k === TENANT_MODULE ? tenantSvc : svc) }
+    const now = new Date("2026-12-01T08:00:00Z")
+    // a Sedra (dataset) event, and one of this business's own
+    events.push({ id: "evt_ds", tenant_id: null, key: "bh_national_day", source: "dataset", kind: "national", name: { en: "National Day" }, industries: [], tier: 1, lead_days: 21, suggested_packs: [] })
+    occs.push({ id: "occ_ds", tenant_id: null, event_key: "bh_national_day", country: "BH", starts_on: "2026-12-16", ends_on: "2026-12-17", timezone: "Asia/Bahrain", status: "confirmed", confidence: "fixed" })
+    const created = await createMerchantEvent(c, T, { key: "sale", name: { en: "Our sale" }, recurrence: { type: "once", starts_on: "2026-12-10", ends_on: "2026-12-12" }, lead_days: 7 }, now)
+    const out = await upcoming(c, T, { from: "2026-12-01", to: "2026-12-31" }, now)
+    const mine = out.items.find((i) => i.event_key === created.key)!
+    expect(mine).toMatchObject({ source: "merchant", event_id: created.id })
+    const sedra = out.items.find((i) => i.event_key === "bh_national_day")!
+    expect(sedra.source).toBe("dataset")
+    expect(sedra.event_id).toBeNull()
+    const anniv = out.items.find((i) => i.event_key === "business_anniversary")!
+    expect(anniv.occurrence_id).toBeNull()
+    expect(anniv.event_id).toBeNull()
+    // another business's event never carries an id here
+    expect((await upcoming(c, "ten_2", { from: "2026-12-01", to: "2026-12-31" }, now)).items.some((i) => i.event_id)).toBe(false)
   })
 })
 

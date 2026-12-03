@@ -2,6 +2,7 @@ import crypto from "crypto"
 import { ContainerRegistrationKeys, MathBN, Modules, generateEntityId } from "@medusajs/framework/utils"
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { FouladError } from "../errors"
+import { currencyDecimals } from "../money-precision"
 import { blockFor, computeSlots } from "./availability"
 import { assertCanTransact } from "../onboarding/verification"
 import { assertSandboxProviderAllowed } from "../sandbox-only"
@@ -31,10 +32,9 @@ export const TRANSITIONS: Record<BookingStatus, BookingStatus[]> = {
 const FREES_TIME: BookingStatus[] = ["cancelled", "expired", "rescheduled"]
 export const ACTIVE: BookingStatus[] = ["hold", "pending_confirmation", "confirmed", "checked_in", "in_progress"]
 
-const DECIMALS: Record<string, number> = { bhd: 3, kwd: 3, omr: 3, jod: 3, usd: 2, sar: 2, aed: 2, qar: 2, eur: 2, gbp: 2 }
-export const round = (v: any, currency: string) => MathBN.convert(v).decimalPlaces(DECIMALS[currency] ?? 2, 4)
+export const round = (v: any, currency: string) => MathBN.convert(v).decimalPlaces(currencyDecimals(currency), 4)
 /** Decimal string in the currency's minor-unit precision, e.g. "12.500" BHD, "20.00" USD. */
-export const fmtMoney = (v: any, currency: string) => MathBN.convert(v ?? 0).toFixed(DECIMALS[String(currency).toLowerCase()] ?? 2)
+export const fmtMoney = (v: any, currency: string) => MathBN.convert(v ?? 0).toFixed(currencyDecimals(currency))
 const raw = (v: any) => JSON.stringify({ value: MathBN.convert(v).toString(), precision: 20 })
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
 

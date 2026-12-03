@@ -10,6 +10,7 @@ import { findOrderIds, orderHistory, orderMeta } from "../order-queries"
 import { hasRole } from "../authz"
 import { CUSTOMER_LOOKUP, ORDER_LOOKUP, assertAssistantLookup, assistantShipTo, isPerson, withholdContact } from "../ai-disclosure"
 import { PREPARATION_STATUSES } from "../order-preparation"
+import { assertCurrencyPrecision } from "../money-precision"
 
 const ORDER_FIELDS = [
   "id", "display_id", "status", "payment_status", "fulfillment_status", "created_at", "currency_code", "email",
@@ -245,12 +246,14 @@ defineCapability({
     await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
     const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "display_id", "total", "currency_code", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.captured_at"])
     const o = rows[0]
+    assertCurrencyPrecision(input.amount, o.currency_code, "amount")
     const pay = (o.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
     return { order: o.display_id, order_total: Number(o.total), currency_code: o.currency_code, payment_id: pay?.id ?? null, refund_amount: input.amount ?? (pay ? Number(pay.amount) : null) }
   },
   handler: async (ctx, input) => {
     await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
-    const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "payment_collections.payments.id", "payment_collections.payments.captured_at"])
+    const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "currency_code", "payment_collections.payments.id", "payment_collections.payments.captured_at"])
+    assertCurrencyPrecision(input.amount, rows[0].currency_code, "amount")
     const pay = (rows[0].payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
     if (!pay) throw new FouladError("conflict", "Order has no captured payment to refund")
     const { result } = await refundPaymentWorkflow(ctx.container).run({ input: { payment_id: pay.id, amount: input.amount, note: input.note, created_by: `${ctx.actor.type}:${ctx.actor.id}` } as any })

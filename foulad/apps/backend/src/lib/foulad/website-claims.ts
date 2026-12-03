@@ -1,10 +1,11 @@
 import { withNumerals, type Numerals } from "./numerals"
+import { currencyDecimals } from "./money-precision"
 
 /**
  * Truthful claims for generated websites (no imports, so it stays unit-testable). A feature text states only what
  * the business's real data supports.
  */
-const fmt = (n: number, cur: string) => `${n.toFixed(cur === "bhd" || cur === "kwd" || cur === "omr" ? 3 : 2)} ${cur.toUpperCase()}`
+const fmt = (n: number, cur: string) => `${n.toFixed(currencyDecimals(cur))} ${cur.toUpperCase()}`
 
 /**
  * The "Home delivery" feature text, from the business's enabled delivery options. Only options with a real price

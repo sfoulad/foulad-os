@@ -6,7 +6,7 @@ import { FouladError } from "../errors"
 import { hasRole } from "../authz"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import {
-  OFFLINE_METHOD_IDS, attachReceipt, balanceOf, balanceView, confirmPayment, listRecords, offlineMethodsView, recordPayment, recordRefund,
+  OFFLINE_METHOD_IDS, assertAmount, attachReceipt, balanceOf, balanceView, confirmPayment, listRecords, offlineMethodsView, recordPayment, recordRefund,
   recordsView, reversePayment, setOfflineMethods,
 } from "../offline-payments"
 import { PERMISSION_KEYS, memberPermissions, permissionCatalog, withOverride } from "../permissions"
@@ -39,7 +39,9 @@ defineCapability({
     allow_duplicate: z.boolean().optional(),
   }),
   preview: async (ctx, i) => {
-    const b = balanceView(await balanceOf(ctx, targetOf(i)))
+    const raw = await balanceOf(ctx, targetOf(i))
+    assertAmount(i.amount, raw.currency_code) // the same precision check the handler makes, so a dry run fails the same way
+    const b = balanceView(raw)
     return { will_record: { amount: i.amount, method: i.method, reference: i.reference ?? null }, balance: b, exceeds_outstanding: i.amount - b.outstanding > 0.0005 }
   },
   handler: async (ctx, i) => recordPayment(ctx, { ...i, target: targetOf(i), method: i.method as any, idempotency_key: ctx.idempotencyKey ?? null }),
@@ -57,7 +59,11 @@ defineCapability({
     received_at: z.string().datetime({ offset: true }).optional(),
     note: z.string().trim().min(3).max(500),
   }),
-  preview: async (ctx, i) => ({ will_refund: { amount: i.amount, method: i.method }, balance: balanceView(await balanceOf(ctx, targetOf(i))) }),
+  preview: async (ctx, i) => {
+    const raw = await balanceOf(ctx, targetOf(i))
+    assertAmount(i.amount, raw.currency_code)
+    return { will_refund: { amount: i.amount, method: i.method }, balance: balanceView(raw) }
+  },
   handler: async (ctx, i) => recordRefund(ctx, { ...i, target: targetOf(i), method: i.method as any, idempotency_key: ctx.idempotencyKey ?? null }),
 })
 
