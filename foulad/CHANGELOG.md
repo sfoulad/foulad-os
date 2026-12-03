@@ -4,6 +4,18 @@
 
 - Core, customer authentication v2 (`SEDRA_CUSTOMER_AUTH_V2=1|qa`; flag off is unchanged): guest checkout is available according to the merchant's configured checkout policy. The platform default under v2 stays sign-in required; a business that explicitly sets `guest_checkout: true` allows guests and that choice wins. `checkout.settings.set { guest_checkout: true }` is now accepted (no more `guest_checkout_not_available`, kept as a retired reason text); the checkout policy (`guest_checkout`, `sign_in_required`, `source` now `business` or `platform_default` instead of `platform_policy`, `platform_default`) and the cart completion and payment-session guards follow it, a marketplace cart follows its strictest business. Unchanged: email codes and email/password stay closed for customers under v2, `sign_in_unavailable` when sign-in is required with no live method, `qa` isolation, device vending exemption, tenant isolation and audit. Docs and capability descriptions updated.
 
+## Unreleased (website.status: report the published theme)
+
+- Core, `website.status` (owner-reported: the selected theme looked live while customers still saw the previous one): `theme_id` is the draft's selected theme, which goes live only when the draft is published. Additive: `draft_theme_id` (same value), `published_theme_id` (the theme of the live published version, which is what customers see) and `theme_change_unpublished` (true when they differ). A theme switch now also counts as an unpublished change in `draft_has_unpublished_changes`. The storefront renderer is unchanged: it already renders the published version's theme.
+
+## Unreleased (storefront: VAT shown, said and charged consistently)
+
+- Storefront (owner report 2026-12-03: a Foulad Store checkout showed VAT BHD 0.180 next to "No VAT is charged"): a cart that carries VAT for a business Core reports as not VAT registered and not charging VAT (not a marketplace) has tax lines from before its current VAT status. The cart and checkout pages now have Core recalculate them (`POST /store/carts/:id/taxes`, which also updates the payment amount) before showing the totals, and placing the order recalculates first and returns the shopper to review the new total ("You have not been charged"). "No VAT is charged" is never shown next to a VAT line. No Core change.
+
+## Unreleased (production acceptance: QA customer secrets, unattended runs)
+
+- CI, `foulad-production-acceptance`: passes the optional `production-qa` secrets `QA_PHONE_NUMBER`, `QA_PHONE_CODE` (and `_2`) to the suites, masked and redacted like the others, and, while they are missing, holds the six suites that sign in a QA customer (onboarding-prod, address, core, customer-accounts, booking, offline-payments), reported as HELD, never PASS (owner decision 2026-12-03); the header now records that runs need no manual approval (owner decision 2026-12-03). No backend change.
+
 ## Unreleased (admin dashboard: Workforce tab for the default skills)
 
 - Admin dashboard, Sedra page: a new **Workforce** tab lets a platform administrator pick businesses, **Preview** the workforce default skills (writes nothing), then **Apply** after a confirmation, with a per-skill result table. Backed by `GET/POST /admin/foulad/workforce/defaults` (Medusa admin session, platform administrators only, named businesses only, no `all`), which call the same `applyWorkforceDefaultsTo` as `POST /sedra/app/admin/workforce/defaults`: idempotent, never overwrites a stored setting, sensitive skills stay off, audited as `workforce.defaults.apply`. No schema change.
