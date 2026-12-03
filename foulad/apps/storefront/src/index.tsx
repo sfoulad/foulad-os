@@ -23,7 +23,7 @@ import { reconfirmCookie, reconfirmNotice, RECONFIRM_REASONS } from "./reconfirm
 import { safeLocalPath } from "./safe-path"
 import { checkoutNotice } from "./checkout-notice"
 import { OfflinePage, offlineExempt, storeName, type Unavailable } from "./offline"
-import { cartTotalsNote, priceBasis, shippingChosen } from "./totals"
+import { cartTotalsNote, priceBasis, shippingChosen, vatStale } from "./totals"
 import { applyUnavailable, pageOf, parsePage, parseSort, sortListing, unavailablePolicy } from "./listing"
 import { descendantIds } from "./nav"
 import { alternates, clip, defaultLocaleOf, publicPath, variantUrl } from "./seo"
@@ -248,7 +248,7 @@ const errorPage = (c: C, ctx: Ctx, msg: string, status = 500) => {
 }
 
 /** Error codes travel in the query string (`?error=stock`); the text shown always comes from the dictionary. */
-const ERRORS = { generic: "error_generic", payment: "error_payment", closed: "checkout_closed", mismatch: "error_offline_mismatch", address: "enter_address", promo: "error_promo", pending: "error_pending", stock: "error_stock", details: "error_details", unavailable: "error_unavailable" } as const
+const ERRORS = { generic: "error_generic", payment: "error_payment", closed: "checkout_closed", mismatch: "error_offline_mismatch", address: "enter_address", promo: "error_promo", pending: "error_pending", stock: "error_stock", details: "error_details", unavailable: "error_unavailable", changed: "error_total_changed" } as const
 type ErrorCode = keyof typeof ERRORS
 const errorText = (ctx: Ctx, code?: string | null) => (code ? ctx.t[ERRORS[(Object.hasOwn(ERRORS, code) ? code : "generic") as ErrorCode]] : null)
 /** Maps a Store API failure to a code; Core's own message is never shown to shoppers. */
@@ -632,10 +632,16 @@ app.post("/cart/promo", async (c) => {
   return c.redirect("/cart", 303)
 })
 
+/** The cart with tax lines that match the business's current VAT status (see vatStale); on a failed refresh, the cart as read. */
+async function currentTaxCart(store: any, ctx: any, cart: any) {
+  if (!cart || !vatStale(cart, ctx.tenant)) return cart
+  return (await store.refreshTaxes(cart.id).catch(() => null)) ?? cart
+}
+
 app.get("/cart", async (c) => {
   const { store, ctx } = await context(c)
   const id = getCookie(c, "fos_cart")
-  const cart = id ? await store.cart(id).catch(() => null) : null
+  const cart = await currentTaxCart(store, ctx, id ? await store.cart(id).catch(() => null) : null)
   const err = errorText(ctx, c.req.query("error"))
   const promoErr = c.req.query("error") === "promo"
   const [open, lp] = await Promise.all([canTakeOrders(store, ctx), lineProducts(store, ctx, cart?.items ?? [])])
@@ -688,7 +694,7 @@ app.get("/cart", async (c) => {
         <div class="panel">
           <Totals o={cart} ctx={ctx} shippingPending={!shippingChosen(cart)} />
           <p class="small muted">{cartTotalsNote(ctx.locale, ctx.tenant?.charges_vat === true)}</p>
-          {priceBasis(ctx.locale, ctx.tenant) ? <p class="small muted price-basis">{priceBasis(ctx.locale, ctx.tenant)}</p> : null}
+          {priceBasis(ctx.locale, ctx.tenant, cart) ? <p class="small muted price-basis">{priceBasis(ctx.locale, ctx.tenant, cart)}</p> : null}
           {open ? <a class="btn" style="width:100%;margin-top:8px" href="/checkout">{ctx.t.checkout}</a> : null}
         </div>
       </div>
@@ -720,7 +726,7 @@ app.get("/checkout", async (c) => {
   if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   ctx.hideTabs = true
   const id = getCookie(c, "fos_cart")
-  const cart = id ? await store.cart(id).catch(() => null) : null
+  const cart = await currentTaxCart(store, ctx, id ? await store.cart(id).catch(() => null) : null)
   if (!cart?.items?.length) return c.redirect("/cart", 303)
   const ar = ctx.locale === "ar"
   const st = stateOf(cart)
@@ -839,7 +845,7 @@ app.get("/checkout", async (c) => {
           ) : null}
           </>}
         </div>
-        <aside class="panel co-sum"><h2>{ctx.t.summary}</h2><Totals o={cart} ctx={ctx} shippingPending={!shippingChosen(cart)} />{priceBasis(ctx.locale, ctx.tenant) ? <p class="small muted price-basis">{priceBasis(ctx.locale, ctx.tenant)}</p> : null}</aside>
+        <aside class="panel co-sum"><h2>{ctx.t.summary}</h2><Totals o={cart} ctx={ctx} shippingPending={!shippingChosen(cart)} />{priceBasis(ctx.locale, ctx.tenant, cart) ? <p class="small muted price-basis">{priceBasis(ctx.locale, ctx.tenant, cart)}</p> : null}</aside>
       </div>
     </Layout>
   )
@@ -932,6 +938,12 @@ app.post("/checkout/complete", async (c) => {
   // placed with the saved choice, never a form field, so a shopper cannot swap in a pickup or hidden option here.
   const cart = await store.cart(id).catch(() => null)
   if (!cart) return c.redirect("/cart", 303)
+  // VAT that no longer applies is recalculated first, and the shopper reviews the new total before anything is charged.
+  if (vatStale(cart, ctx.tenant)) {
+    const fresh = await store.refreshTaxes(cart.id).catch(() => null)
+    // Recalculated: the shopper reviews the new total. Refresh failed or still stale: nothing can be placed now (never a loop).
+    return c.redirect(fresh && !vatStale(fresh, ctx.tenant) ? "/checkout?error=changed" : "/checkout?error=unavailable", 303)
+  }
   const optionId = String(stateOf(cart).option_id ?? "")
   if (!optionId) return c.redirect("/checkout?edit=2&error=generic", 303)
   const live = await store.deliveryOptionsLive().catch(() => [] as any[])
