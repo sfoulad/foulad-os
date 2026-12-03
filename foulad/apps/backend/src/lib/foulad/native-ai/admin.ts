@@ -4,6 +4,7 @@ import { AI_EXECUTION_MODULE } from "../../../modules/ai-execution"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { isTestBusiness } from "../test-business"
 import { isFlaggedTestBusiness } from "../production-metrics"
+import { PRICES } from "./pricing"
 import { GATE_KEEP, GATE_TRANSIENT_FAILURES, appleConfirmed, appleMinBuild, gateFromJson, withDefaults, DEFAULT_PLATFORM_CEILING_USD_E4, DEFAULT_TENANT_CEILING_USD_E4, DEFAULT_RUN_CEILING_USD_E4, DEFAULT_APPROVAL_THRESHOLD_USD_E4, MAX_ALLOWED_TENANTS, buildGateOpen, type BuildGate, MAX_SHARE_OF_CREDITS, approvalThreshold, tenantCeiling, WARNING_LEVELS, effectiveCap, envEnabled, isOwnerActor, officeActivated, periodOf, runningBuildSha, sameSha, warningLevel, type OfficeActivation, type Control } from "./control"
 
 /**
@@ -66,7 +67,8 @@ export const ControlChange = z.object({
 /**
  * Changes that widen what AI may spend are owner-only (SEDRA_OWNER_ACTOR_IDS; follow-up N4): enabling, adding businesses
  * to the allow-list, setting or raising the credits, raising any ceiling. Any platform admin may still disable, remove
- * businesses or lower ceilings, so an emergency stop stays easy.
+ * businesses, raise prices or lower ceilings, so an emergency stop stays easy. Lowering a model price and `resume`
+ * (lifting a platform suspension) are owner-only as well.
  */
 function widened(cur: Control, i: z.infer<typeof ControlChange>, allowed: string[] | undefined): string[] {
   const out: string[] = []
@@ -83,6 +85,18 @@ function widened(cur: Control, i: z.infer<typeof ControlChange>, allowed: string
     const ids = new Set([...Object.keys(cur.tenant_ceilings ?? {}), ...Object.keys(next.tenant_ceilings ?? {})])
     if ([...ids].some((id) => tenantCeiling(next, id) > tenantCeiling(cur, id))) out.push("tenant_ceilings")
   }
+  // Lowering any model price makes a run look cheaper than it is, so it widens what the credits buy: owner-only. A model
+  // dropped from the map falls back to its default price, which counts as a change too. Raising a price stays open.
+  if (i.model_prices !== undefined) {
+    const models = new Set([...Object.keys(cur.model_prices ?? {}), ...Object.keys(i.model_prices)])
+    const lowered = [...models].some((m) => {
+      const before = cur.model_prices?.[m] ?? PRICES[m], after = i.model_prices![m] ?? PRICES[m]
+      return !!before && !!after && (["input", "output", "cache_read", "cache_write"] as const).some((k) => after[k] < before[k])
+    })
+    if (lowered) out.push("model_prices")
+  }
+  // Lifting the platform suspension re-opens spending after the safety stop: owner-only. Suspending stays open to any admin.
+  if (i.resume) out.push("resume")
   // Lowering the margin raises the effective cap; so does anything above that lifts it.
   const merged = { ...cur, ...Object.fromEntries(Object.entries(i).filter(([k, v]) => v !== undefined && ["period_credit_usd_e4", "safety_margin_usd_e4", "platform_ceiling_usd_e4"].includes(k))) } as Control
   merged.platform_ceiling_usd_e4 = merged.platform_ceiling_usd_e4 ?? DEFAULT_PLATFORM_CEILING_USD_E4
@@ -107,7 +121,7 @@ export async function setControl(c: any, actorId: string, i: z.infer<typeof Cont
     }
   }
   const wide = widened(withDefaults(row), i, allowed)
-  if (wide.length && !isOwnerActor(actorId, env)) throw new FouladError("forbidden", "Only the owner can enable AI, add businesses, set or raise credits, or raise ceilings", { reason: "owner_only", fields: wide })
+  if (wide.length && !isOwnerActor(actorId, env)) throw new FouladError("forbidden", "Only the owner can enable AI, add businesses, set or raise credits, raise ceilings, lower model prices or resume after a suspension", { reason: "owner_only", fields: wide })
   if (i.apple_confirmed_build !== undefined && Number(i.apple_confirmed_build) < appleMinBuild(env)) throw new FouladError("invalid_input", `Sedra-Apple's build must be at least ${appleMinBuild(env)}`, { reason: "apple_build_below_minimum", minimum: appleMinBuild(env) })
   if (i.apple_confirmed_build !== undefined && i.activation?.owner_approve) throw new FouladError("invalid_input", "Record Sedra-Apple's confirmation and the owner's approval in separate calls", { reason: "separate_steps_required" })
   const { if_version: _v, resume, reason: _r, activation, allowed_tenant_handle: _h, allowed_tenant_handles: _hs, apple_confirmed_build: appleBuild, recheck_build_gate: recheck, ...fields } = i
@@ -127,8 +141,9 @@ export async function setControl(c: any, actorId: string, i: z.infer<typeof Cont
       if (activation.owner_approve && !isOwnerActor(actorId, env)) throw new FouladError("forbidden", "Only the owner can give the owner approval", { reason: "owner_only" })
       // An older-style Apple step needs the Core checks on record already (it is not the owner's one-call path).
       if (activation.apple_confirmed_build && !all[activation.tenant_id]?.core_checks?.passed_at) throw new FouladError("conflict", "Run the Core integration checks on this business first", { reason: "core_checks_missing" })
-      if (!all[activation.tenant_id]?.core_checks?.passed_at) {
-        const ran = await runOfficeIntegrationChecks(c, actorId, activation.tenant_id, runningBuildSha(env) ?? "", { system: true, env })
+      // Re-run when no check ever passed, or when the latest automatic re-check failed (an old passed_at is not enough).
+      if (!all[activation.tenant_id]?.core_checks?.passed_at || all[activation.tenant_id]?.core_checks?.passed === false) {
+        const ran = await runOfficeIntegrationChecks(c, actorId, activation.tenant_id, runningBuildSha(env) ?? "", { inline: true, env })
         if (!ran.passed) throw new FouladError("conflict", "The Core integration checks did not pass for this business", { reason: "core_checks_failed", results: ran.results })
         row = await currentControl(c)
         all = { ...(row?.office_activations ?? {}) }
@@ -304,7 +319,7 @@ export async function ensureBuildGate(c: any, current: BuildGate | null | undefi
  * never bumps the control version an admin is editing). A pass records `passed_at`; a failure on an existing record is
  * stored as informational (the platform gate, not this check, decides whether the office is served).
  */
-export async function runOfficeIntegrationChecks(c: any, actorId: string, tenantId: string, deployedSha: string, o: { system?: boolean; env?: Record<string, string | undefined> } = {}) {
+export async function runOfficeIntegrationChecks(c: any, actorId: string, tenantId: string, deployedSha: string, o: { system?: boolean; inline?: boolean; env?: Record<string, string | undefined> } = {}) {
   const results: CheckResult[] = []
   // The SHA must be the running build's: the checks prove THIS deployment, never a caller-supplied claim.
   const running = runningBuildSha(o.env ?? process.env)
@@ -327,11 +342,25 @@ export async function runOfficeIntegrationChecks(c: any, actorId: string, tenant
   const row = await currentControl(c)
   const all: Record<string, OfficeActivation> = { ...(row?.office_activations ?? {}) }
   const now = new Date().toISOString()
-  if (passed) all[tenantId] = { ...(all[tenantId] ?? {}), deployed_sha: running!, core_checks: { ...(all[tenantId]?.core_checks ?? {}), passed_at: now, last_checked_at: now, passed: true, results } }
-  else if (o.system && all[tenantId]) all[tenantId] = { ...all[tenantId], core_checks: { ...(all[tenantId].core_checks ?? {}), last_checked_at: now, passed: false, results } }
-  if (passed || (o.system && all[tenantId])) {
+  if (o.system) {
+    // The automatic re-check writes only this business's `core_checks` (and the informational deployed_sha), in one
+    // statement, and only while its record still exists. It never writes back the whole object, so it cannot overwrite
+    // an approval, a deactivation or another business saved between this read and this write.
+    const rec = all[tenantId]
+    if (rec) {
+      const core = passed ? { ...(rec.core_checks ?? {}), passed_at: now, last_checked_at: now, passed: true, results } : { ...(rec.core_checks ?? {}), last_checked_at: now, passed: false, results }
+      const pg = c.resolve("__pg_connection__")
+      const set = `jsonb_set(office_activations, array[?::text, 'core_checks'], ?::jsonb, true)`
+      const sql = passed ? `jsonb_set(${set}, array[?::text, 'deployed_sha'], to_jsonb(?::text), true)` : set
+      await pg.raw(`update "foulad_ai_execution_control" set office_activations = ${sql}, updated_at = now() where key = 'global' and deleted_at is null and jsonb_exists(office_activations, ?::text)`, passed ? [tenantId, JSON.stringify(core), tenantId, running!, tenantId] : [tenantId, JSON.stringify(core), tenantId])
+    }
+    return { tenant_id: tenantId, deployed_sha: deployedSha, passed, results }
+  }
+  if (passed) {
+    all[tenantId] = { ...(all[tenantId] ?? {}), deployed_sha: running!, core_checks: { ...(all[tenantId]?.core_checks ?? {}), passed_at: now, last_checked_at: now, passed: true, results } }
     const s = c.resolve(AI_EXECUTION_MODULE)
-    const bump = o.system ? {} : { updated_by: actorId, version: (row?.version ?? 0) + 1 }
+    // `inline` (inside setControl's own versioned write): no version bump here; setControl bumps it once.
+    const bump = o.inline ? {} : { updated_by: actorId, version: (row?.version ?? 0) + 1 }
     if (row) await s.updateAiExecutionControls({ id: row.id, office_activations: all, ...bump })
     else await s.createAiExecutionControls({ key: "global", office_activations: all, updated_by: actorId, version: 1 })
   }
