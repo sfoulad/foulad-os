@@ -1,5 +1,14 @@
 # Sedra changelog
 
+## Unreleased (guest checkout audit for the platform admin)
+
+- Core (owner G1, 2026-12-03): `GET /sedra/app/admin/checkout/guest-audit` (super admin) and the platform-only capability
+  `platform.guest_checkout_audit` (Sedra app channel only, never AI connections; ADR 0015). Read-only. Lists the production
+  businesses that explicitly allow guest checkout (`settings.checkout.guest_checkout = true`; they keep it under customer
+  authentication v2), with `checked` (production businesses; QA and test businesses excluded), `count`,
+  `sign_in_required_explicitly`, `platform_default`, `customer_auth_v2` and `generated_at`. Each item: `id`, `handle`,
+  `name`, `status` (the business status).
+
 ## Unreleased (customer authentication v2: guest checkout follows the merchant's policy, owner decision 2026-12-03)
 
 - Core, customer authentication v2 (`SEDRA_CUSTOMER_AUTH_V2=1|qa`; flag off is unchanged): guest checkout is available according to the merchant's configured checkout policy. The platform default under v2 stays sign-in required; a business that explicitly sets `guest_checkout: true` allows guests and that choice wins. `checkout.settings.set { guest_checkout: true }` is now accepted (no more `guest_checkout_not_available`, kept as a retired reason text); the checkout policy (`guest_checkout`, `sign_in_required`, `source` now `business` or `platform_default` instead of `platform_policy`, `platform_default`) and the cart completion and payment-session guards follow it, a marketplace cart follows its strictest business. Unchanged: email codes and email/password stay closed for customers under v2, `sign_in_unavailable` when sign-in is required with no live method, `qa` isolation, device vending exemption, tenant isolation and audit. Docs and capability descriptions updated.
