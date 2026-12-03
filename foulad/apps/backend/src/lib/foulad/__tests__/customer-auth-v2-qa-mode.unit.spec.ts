@@ -100,7 +100,7 @@ describe("checkout policy", () => {
     expect(strip(checkoutPolicy(TENANTS.real_guest, NONE))).toEqual(off.guest)
     expect(strip(checkoutPolicy(TENANTS.handle_only, NONE))).toEqual(off.handle)
     expect(off.real).toMatchObject({ guest_checkout: true, customer_auth_v2: false })
-    expect(checkoutPolicy(TENANTS.test, NONE)).toMatchObject({ guest_checkout: false, sign_in_required: true, customer_auth_v2: true, source: "platform_policy", sign_in_methods: { email: false, phone: true }, sign_in_available: true })
+    expect(checkoutPolicy(TENANTS.test, NONE)).toMatchObject({ guest_checkout: false, sign_in_required: true, customer_auth_v2: true, source: "platform_default", sign_in_methods: { email: false, phone: true }, sign_in_available: true })
     setMode("1")
     expect(checkoutPolicy(TENANTS.real, NONE)).toMatchObject({ sign_in_required: true, customer_auth_v2: true })
   })
@@ -154,11 +154,11 @@ describe("checkout policy", () => {
     setMode("qa")
     expect(await check("cart_test")).toMatchObject({ ok: false, reason: "contact_unverified" })
   })
-  it("setGuestCheckout: guest checkout cannot be turned on for a test business under qa; a real business keeps its own switch", async () => {
+  it("setGuestCheckout under qa: a test business can turn guests on (the merchant's choice wins, as under 1); a real business keeps its own switch", async () => {
     setMode("qa")
-    await expect(setGuestCheckout(container(), "test", true)).rejects.toMatchObject({ details: expect.objectContaining({ reason: "guest_checkout_not_available" }) })
-    // Real business: not the D15 refusal (turning guests on is allowed there; the write itself needs a database this unit test has none of).
-    await expect(setGuestCheckout(container(), "real", true)).rejects.not.toMatchObject({ details: expect.objectContaining({ reason: "guest_checkout_not_available" }) })
+    // The settings write itself needs a database this unit test has none of: the old v2 refusal (guest_checkout_not_available) is gone,
+    // so the call proceeds to the write for both a test and a real business.
+    for (const id of ["test", "real"]) await expect(setGuestCheckout(container(), id, true)).rejects.not.toMatchObject({ details: expect.objectContaining({ reason: "guest_checkout_not_available" }) })
   })
 })
 

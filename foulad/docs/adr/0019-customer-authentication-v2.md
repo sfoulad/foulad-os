@@ -17,18 +17,25 @@ methods of [ADR 0017](0017-provider-identity-linking-policy.md). The discovery i
 1. **A release flag, default off.** `SEDRA_CUSTOMER_AUTH_V2=1` switches the policy on (`lib/foulad/customer-auth-v2.ts`).
    Unset (or any other value), customer authentication and checkout behave exactly as under ADR 0016. The owner sets
    it only after a method is configured, so production behaviour changes only when the owner enables it.
-2. **Sign-in is required on every checkout (flag on).** `resolveCheckoutPolicy` returns "required" for every business,
-   whatever `settings.checkout.guest_checkout` holds (the stored value is reported as `business_setting` and ignored;
-   `source` is `platform_policy`). A cart that belongs to no business is held to the same rule. The three enforcement
-   points of ADR 0016 are unchanged and now apply to everyone: payment-session creation, `POST /store/carts/:id/complete`
-   and the `completeCartWorkflow` validate hook (which also covers payment webhooks and server-side completion). The
-   owner of the cart must be the signed-in registered customer with a verified contact.
-3. **Fail closed.** With no operational customer method, checkout is refused with `sign_in_unavailable` (403) and the
-   merchant warning names the real methods. There is no guest fallback. Operational methods for the policy are: phone,
+2. **Sign-in is the default; guest checkout follows the merchant's policy (flag on).** Amended by the owner on 2026-12-03
+   ("Guest checkout should only be available according to the merchant's configured checkout policy"; this replaces
+   the 2026-12-02 rule that every checkout needs a signed-in customer). `resolveCheckoutPolicy` returns "required" for
+   a business that made no choice (`platform_default` is `sign_in_required`), and honours an explicit
+   `settings.checkout.guest_checkout`: `true` allows guests (`source` is `business`), `false` requires sign-in. A cart
+   follows its strictest business (a marketplace cart with one guest-allowing and one default business requires
+   sign-in). A cart that belongs to no business is held to the platform default. The three enforcement points of ADR
+   0016 are unchanged and follow the policy: payment-session creation, `POST /store/carts/:id/complete` and the
+   `completeCartWorkflow` validate hook (which also covers payment webhooks and server-side completion). Where sign-in
+   is required, the owner of the cart must be the signed-in registered customer with a verified contact.
+3. **Fail closed.** With no operational customer method, a checkout that requires sign-in is refused with
+   `sign_in_unavailable` (403) and the merchant warning names the real methods. There is no guest fallback for a
+   business that requires sign-in; a business that explicitly allows guests is not affected. Operational methods for the policy are: phone,
    Apple, Google. `PHONE_SIGN_IN_ON_WEB` no longer limits phone (the sedra.one phone page exists). A method counts only
    when it is production-ready (ADR 0018 gates still apply), as before.
-4. **The guest setting cannot be turned on.** `checkout.settings.set { guest_checkout: true }` is refused
-   (`guest_checkout_not_available`); `false` and `null` store nothing and return the platform policy.
+4. **The guest setting can be turned on.** `checkout.settings.set { guest_checkout: true }` is accepted and stored
+   (2026-12-03; `guest_checkout_not_available` is retired and no longer raised); `false` is stored and `null` returns to
+   the platform default (sign-in required). There is still no password account for a guest: customer email codes and
+   email/password sign-in and registration stay closed (point 5).
 5. **Retired for customers (flag on), in the API and in the storefront.**
    - `POST /sedra/customer/auth/email/start` and `.../verify` (and the `/foulad` aliases): 403
      `customer_sign_in_method_retired`.

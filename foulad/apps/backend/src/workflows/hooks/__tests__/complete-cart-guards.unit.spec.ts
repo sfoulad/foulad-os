@@ -33,7 +33,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 
 const LIVE = { email: true, apple: false, google: false, phone: false }
 const NONE = { email: false, apple: false, google: false, phone: false }
-const SETTINGS: Record<string, any> = { shop: {}, qashop: { test_business: true }, strict: { checkout: { guest_checkout: false } }, legacy_guest: { checkout: { guest_checkout: true } } }
+const SETTINGS: Record<string, any> = { shop: {}, qashop: { test_business: true }, strict: { checkout: { guest_checkout: false } }, legacy_guest: { checkout: { guest_checkout: true } }, qashop_guest: { test_business: true, checkout: { guest_checkout: true } } }
 
 const auditLogs: any[] = []
 const warnings: string[] = []
@@ -148,17 +148,33 @@ describe("completeCartWorkflow validate hook (webhook-driven and server-side com
   })
 })
 
-// Customer authentication v2 (D15, ADR 0019): the same hook with SEDRA_CUSTOMER_AUTH_V2=1 has no guest path.
+// Customer authentication v2 (D15, ADR 0019): the same hook with SEDRA_CUSTOMER_AUTH_V2=1: sign-in is the default, guests only where the business explicitly allows them (owner 2026-12-03).
 describe("completeCartWorkflow validate hook with customer authentication v2", () => {
   const PHONE = { email: false, apple: false, google: false, phone: true }
   beforeEach(() => { process.env.SEDRA_CUSTOMER_AUTH_V2 = "1"; providers.mockReturnValue(PHONE) })
   afterEach(() => { delete process.env.SEDRA_CUSTOMER_AUTH_V2 })
-  it("a guest cart is refused by webhook completion on a default business and on one that stored guest_checkout=true", async () => {
-    for (const t of ["shop", "legacy_guest"]) {
+  it("a guest cart is refused by webhook completion on a default business (no setting) and on one that set guest_checkout=false", async () => {
+    for (const t of ["shop", "strict"]) {
       tenantsOfCart.mockResolvedValue([t])
       const cart = { id: "cart_1", customer_id: null }
       await expect(webhookCompletion(container(cart), cart)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: sign_in_required$/) })
     }
+  })
+  it("an explicit guest_checkout=true wins under v2: a guest cart completes, also with no sign-in method live", async () => {
+    tenantsOfCart.mockResolvedValue(["legacy_guest"])
+    const cart = { id: "cart_1", customer_id: null }
+    await expect(webhookCompletion(container(cart), cart)).resolves.toBeUndefined()
+    providers.mockReturnValue(NONE)
+    await expect(webhookCompletion(container(cart), cart)).resolves.toBeUndefined()
+  })
+  it("a marketplace cart with one guest-allowing business and one default business requires sign-in", async () => {
+    tenantsOfCart.mockResolvedValue(["legacy_guest", "shop"])
+    const guest = { id: "cart_1", customer_id: null }
+    await expect(webhookCompletion(container(guest), guest)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: sign_in_required$/) })
+    const owned = { id: "cart_1", customer_id: "cus_1", customer: { has_account: true } }
+    await expect(webhookCompletion(container(owned), owned)).resolves.toBeUndefined()
+    tenantsOfCart.mockResolvedValue(["legacy_guest", "legacy_guest"])
+    await expect(webhookCompletion(container(guest), guest)).resolves.toBeUndefined()
   })
   it("a guest record with the same email (has_account=false) is refused too", async () => {
     tenantsOfCart.mockResolvedValue(["shop"])
@@ -197,6 +213,9 @@ describe('completeCartWorkflow validate hook with customer authentication v2 in 
     const guest = { id: "cart_1", customer_id: null }
     for (const t of ["shop", "legacy_guest"]) { tenantsOfCart.mockResolvedValue([t]); await expect(webhookCompletion(container(guest), guest)).resolves.toBeUndefined() }
     expect(stillConfirmed).not.toHaveBeenCalled()
+    // A test business that explicitly allows guests lets a guest cart complete under qa too (the merchant's choice wins).
+    tenantsOfCart.mockResolvedValue(["qashop_guest"]); await expect(webhookCompletion(container(guest), guest)).resolves.toBeUndefined()
+    stillConfirmed.mockClear()
     tenantsOfCart.mockResolvedValue(["qashop"])
     await expect(webhookCompletion(container(guest), guest)).rejects.toMatchObject({ type: "not_allowed", message: expect.stringMatching(/Reason: sign_in_(unavailable|required)$/) })
   })
