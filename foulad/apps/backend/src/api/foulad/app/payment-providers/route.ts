@@ -1,15 +1,11 @@
 import { appRoute } from "../_route"
 import { catalog } from "../../../../lib/foulad/payment-providers"
-import { withLiveModes } from "../../../../lib/foulad/live-payments"
-import { tenantFor } from "../../../../lib/foulad/tenant-access"
+import { providersFor } from "../../../../lib/foulad/live-payments"
 
 /**
  * GET /sedra/app/payment-providers — gateways a business can connect, with form metadata (any signed-in user).
- * Query `tenant` (business id or handle): "live" is listed in `modes` only for a business on the live allowlist
- * (D18). Without `tenant`, or for any other business, `modes` has no "live" (Connect stays off).
+ * This route has no business in its path. Optional `?tenant=` (id or handle) names one, and only a member of it counts.
+ * Prefer GET /sedra/app/businesses/:tenant/payment-providers. "live" is listed in `modes` only for a business on the
+ * live allowlist (D18); with no business, or for any other, `modes` has no "live" (Connect stays off).
  */
-export const GET = appRoute({}, async (req, _b, ctx) => {
-  const ref = (req.query as any)?.tenant
-  const t = typeof ref === "string" && ref ? await tenantFor(req.scope, ctx!.actor, ref, "viewer") : null
-  return { providers: withLiveModes(catalog(), t) }
-})
+export const GET = appRoute({}, async (req, _b, ctx) => ({ providers: await providersFor(req.scope, ctx!.actor, (req.query as any)?.tenant, catalog()) }))

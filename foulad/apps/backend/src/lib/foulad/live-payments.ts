@@ -77,3 +77,18 @@ export async function auditLiveSession(c: C, tenantId: string, d: { gateway: str
     input_redacted: { tenant_id: tenantId, gateway: d.gateway, amount: d.amount, currency_code: d.currency.toLowerCase(), cap: d.cap, session_id: d.session_id } as any,
   })
 }
+
+/**
+ * The provider catalog for a caller. The business comes from the route (`/businesses/:tenant/payment-providers`) or the
+ * optional `?tenant=` override, and only when the caller is a member of it; otherwise (and for platform admins who are
+ * not members) `live` is not listed.
+ */
+export async function providersFor(c: C, actor: { memberships?: Record<string, unknown> }, ref: unknown, catalog: any[]) {
+  let t: any = null
+  if (typeof ref === "string" && ref) {
+    const { resolveTenant } = await import("./pipeline")
+    const found = await resolveTenant(c, ref)
+    if (found && actor.memberships?.[found.id]) t = found
+  }
+  return withLiveModes(catalog, t)
+}

@@ -1,7 +1,7 @@
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { MERCHANT_PAYMENTS_MODULE } from "../../../modules/merchant-payments"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
-import { assertLiveAmountWithinCap, assertLiveModeAllowed, auditLiveSession, liveBusinessAllowed, liveCapMinor, withLiveModes } from "../live-payments"
+import { assertLiveAmountWithinCap, assertLiveModeAllowed, auditLiveSession, liveBusinessAllowed, liveCapMinor, providersFor, withLiveModes } from "../live-payments"
 import { adminDisableAccount, adminEnableLiveAccount, createAccount, setEnabled } from "../merchant-payments"
 import { catalog } from "../payment-providers"
 
@@ -133,6 +133,23 @@ describe("provider catalog modes", () => {
     const out = withLiveModes(catalog(), TENANTS.t_store)
     expect(out.some((p) => p.modes.includes("live" as any))).toBe(false)
     expect(out.some((p) => p.modes.includes("sandbox" as any))).toBe(true)
+  })
+})
+
+describe("providersFor (route business or ?tenant= override, members only)", () => {
+  const c = { resolve: () => ({ listTenants: async (f: any) => Object.values(TENANTS).filter((t: any) => (t.id === (f.id ?? f.handle) || t.handle === (f.id ?? f.handle))) }) }
+  const liveCount = async (actor: any, ref: any) => (await providersFor(c, actor, ref, catalog())).filter((p) => p.modes.includes("live" as any)).length
+  it("lists live for a member of an allowlisted business only", async () => {
+    on()
+    expect(await liveCount({ memberships: { t_store: "owner" } }, "t_store")).toBeGreaterThan(0)
+    expect(await liveCount({ memberships: { t_store: "owner" } }, "foulad-store")).toBeGreaterThan(0) // handle resolves the business; the allowlist still holds its id
+    expect(await liveCount({ memberships: { t_other: "owner" } }, "t_other")).toBe(0)
+  })
+  it("a non-member, no business, or an unknown business never gets live", async () => {
+    on()
+    expect(await liveCount({ memberships: { t_other: "owner" } }, "t_store")).toBe(0)
+    expect(await liveCount({ memberships: {} }, undefined)).toBe(0)
+    expect(await liveCount({ memberships: { t_store: "owner" } }, "t_missing")).toBe(0)
   })
 })
 
