@@ -17,7 +17,7 @@ import type { Locale } from "./i18n"
 export const V2_EN = {
   title: "Sign in to continue", subtitle: "Use your mobile number. We will text you a one-time code.",
   phone_title: "Mobile number", country: "Country", number: "Mobile number", number_hint: "International numbers are welcome. Choose the country, then type your number.",
-  send_code: "Send code", or_with: "or continue with", apple: "Continue with Apple", google: "Continue with Google",
+  send_code: "Send code", or_with: "or continue with", phone_continue: "Continue with mobile number", guest_or: "or check out as a guest", apple: "Continue with Apple", google: "Continue with Google",
   cart_kept: "Your cart is saved. You will come back to it right after you sign in.",
   code_title: "Enter the code", code_sent: "We sent a 6-digit code by text message to", wrong_number: "Wrong number?", code_label: "6-digit code", confirm: "Confirm",
   resend_wait: "Send a new code in {n} s", resend_now: "Send a new code", new_account: "Start a new account with this number",
@@ -44,7 +44,7 @@ export const V2_EN = {
 export const V2_AR: typeof V2_EN = {
   title: "سجّل الدخول للمتابعة", subtitle: "استخدم رقم هاتفك المحمول. سنرسل إليك رمزًا لمرة واحدة في رسالة نصية.",
   phone_title: "رقم الهاتف المحمول", country: "الدولة", number: "رقم الهاتف المحمول", number_hint: "الأرقام الدولية مرحّب بها. اختر الدولة ثم اكتب رقمك.",
-  send_code: "أرسل الرمز", or_with: "أو تابع باستخدام", apple: "المتابعة باستخدام Apple", google: "المتابعة باستخدام Google",
+  send_code: "أرسل الرمز", or_with: "أو تابع باستخدام", phone_continue: "المتابعة برقم الهاتف المحمول", guest_or: "أو أكمل الطلب كضيف", apple: "المتابعة باستخدام Apple", google: "المتابعة باستخدام Google",
   cart_kept: "سلتك محفوظة. ستعود إليها مباشرة بعد تسجيل الدخول.",
   code_title: "أدخل الرمز", code_sent: "أرسلنا رمزًا من 6 أرقام في رسالة نصية إلى", wrong_number: "الرقم غير صحيح؟", code_label: "الرمز المكوّن من 6 أرقام", confirm: "تأكيد",
   resend_wait: "أرسل رمزًا جديدًا بعد {n} ثانية", resend_now: "أرسل رمزًا جديدًا", new_account: "ابدأ حسابًا جديدًا بهذا الرقم",
@@ -176,6 +176,26 @@ export const MethodsOnly: FC<{ t: V2T; phoneHref?: string; apple?: string; googl
     <Legal t={p.t} terms={p.terms} privacy={p.privacy} />
   </div></div>
 )
+
+/**
+ * The Sedra sign-in standard at checkout (owner, 2026-12-03): the same three methods on every storefront, marketplace,
+ * custom domain and theme, in this order: mobile number with a one-time code, Google, Apple. Only methods Core reports as
+ * live for this cart are shown (never a button that cannot work). `guest`: the cart's checkout policy allows guests, so the
+ * guest form follows under an "or" separator; otherwise nothing else is offered.
+ */
+export const CheckoutSignIn: FC<{ t: V2T; methods: { phone?: boolean; google?: boolean; apple?: boolean }; next: string; guest: boolean }> = ({ t, methods, next, guest }) => {
+  const q = `?next=${encodeURIComponent(next)}`
+  return (
+    <div class="si co-signin" id="co-signin"><div class="si-card">
+      <h2>{t.title}</h2>
+      <p class="kept" role="status"><span aria-hidden="true">✓</span><span>{t.cart_kept}</span></p>
+      {methods.phone ? <a class="btn" data-method="phone" href={`/account/via/phone${q}`}>{t.phone_continue}</a> : null}
+      {methods.google ? <a class="btn alt" data-method="google" href={`/account/via/google${q}`}>{t.google}</a> : null}
+      {methods.apple ? <a class="btn alt apple" data-method="apple" href={`/account/via/apple${q}`}>{t.apple}</a> : null}
+      {guest ? <div class="or" role="separator">{t.guest_or}</div> : null}
+    </div></div>
+  )
+}
 
 /** The code step. Server-rendered state (masked number, cooldown left); the one nonce script only counts down and offers WebOTP. */
 export const CodeEntry: FC<{ t: V2T; locale: Locale | string; action: string; masked: string; left: number; resendHref: string; wrongHref: string; next?: string; error?: CodeError | null; choice?: boolean }> = (p) => {
