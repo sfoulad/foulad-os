@@ -1,5 +1,11 @@
 # Sedra changelog
 
+## Unreleased (storefront: the sign-in restart stops when the browser keeps no store cookies)
+
+- Storefront (Mac Guardian S1 on #205): the one automatic restart from `/account/sso` goes to `/account/via/sedra?retry=1`;
+  if the restart marker did not come back (the browser keeps the central session but not the store's cookies), the store
+  shows the sign-in page at once instead of redirecting until the browser's limit.
+
 ## Unreleased (storefront: Google or Apple sign-in that comes back in another browser)
 
 - Storefront (owner report 2026-12-03: Google sign-in on an iPhone did not sign in to Foulad Store). Production logs showed the central sign-in succeeded (Google callback 303, `auth/complete` 200, `auth/handoff` 200). The store exchange then failed with 401: the browser that returned to `/<address>/account/sso` did not hold the PKCE verifier cookie (`fos_pkce`), and the request was sent with an empty `code_verifier`. This happens when Google or Apple hands the shopper to another browser (an in-app browser opening Safari) or when the cookie is replaced. `/account/sso` now handles a missing verifier, `code_mismatch` or `invalid_code` by restarting the store sign-in once from the browser that came back. That browser already holds the central session, so the restart completes without asking again. PKCE stays enforced. A second failure, or a signed-out session (`session_revoked`), shows the sign-in page as before. The failure reason is logged (`store_sso_failed`, no personal data). No empty verifier is sent to Core.
