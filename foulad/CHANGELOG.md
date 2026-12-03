@@ -4,6 +4,10 @@
 
 - CI, `foulad-production-acceptance`: passes the optional `production-qa` secrets `QA_PHONE_NUMBER`, `QA_PHONE_CODE` (and `_2`) to the suites, masked and redacted like the others, and, while they are missing, holds the six suites that sign in a QA customer (onboarding-prod, address, core, customer-accounts, booking, offline-payments), reported as HELD, never PASS (owner decision 2026-12-03); the header now records that runs need no manual approval (owner decision 2026-12-03). No backend change.
 
+## Unreleased (reports.inventory: per-variant counts)
+
+- Core, `reports.inventory` (Build 16 data defect, owner-reported; one definition for Build 17): `out_of_stock` now uses the business overview's definition, shared in `catalog-extras.stockAttention`: per variant of a published product that tracks inventory, available quantity summed across the business's own locations, out = 0, low = 1 to 5. Before, it counted variant-location rows, so a second empty location doubled the count. Additive: `summary` (`basis: "variant"`, `variants_counted`, `out_of_stock`, `low_stock`, `low_stock_threshold`) equals the overview's attention counts, and `low_stock_variants` lists one entry per variant at or below the requested threshold, with summed quantities and its per-location rows in `locations`. `low_stock` (per-location rows, used by the stock-watch skill), `variants_tracked` and the totals are unchanged. The business overview now calls the same function, and the admin overview's low-stock figure uses the per-variant list.
+
 ## Unreleased (identity and native AI control follow-ups from #190 and #193 reviews; merges after #190, #189 and #193)
 
 - Core, customer sessions (C1, additive): `assertCustomerTokenCurrent` now refuses a customer token that carries no `auth_identity_id` (401 `unauthenticated`, `details.reason: customer_identity_missing`, same envelope as `session_revoked`). Nothing issues such tokens today; a token without an identity could never be revoked, so it is no longer accepted.
