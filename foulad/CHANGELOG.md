@@ -12,6 +12,12 @@
   `GET /admin/foulad/checkout/guest-audit` (admin user session, platform administrators only, server-checked; same
   function as the app endpoint). Merchants, API clients and AI connections are refused.
 
+## Unreleased (storefront: official Google and Apple buttons and the checkout sign-in page)
+
+- Storefront, customer authentication v2 (owner, 2026-12-03). **One sign-in component everywhere.** The store's `/account/login`, the central `sedra.one/account/signin` (and the alternates under its mobile number page) and the new checkout sign-in page all render the same `SignInPanel`: the mobile number first (only when Core reports it operational), then Google, then Apple. The "Sedra account" button and any password entry are gone from this experience; a small line, "Had an account with an email and password? Recover it", leads to the guarded `sedra.one/account/earlier` page where an earlier account is connected after signing in with a new method.
+- **Official buttons.** Google appears with Google's own web branding (the four-colour "G", white on light and #131314 on dark, Roboto) and Apple as the Sign in with Apple button (black on light, white on dark). They are drawn inline: no image, font or script is loaded. They also replace the old text-glyph buttons on the earlier (flag off) login page; its other entries and behaviour are unchanged. English and Arabic (right-to-left, logos never mirrored), mobile and desktop, light, dark and system appearance.
+- **Checkout sign-in page.** A signed-out shopper who selects checkout now sees a dedicated sign-in page before being asked for any customer, delivery or payment detail, with every method Core reports operational. **Continue as guest** appears only when the merchant explicitly permits guest checkout (it opens `/checkout/guest`, which sets a one-hour cookie that only chooses the screen; Core still enforces the policy at completion). After signing in the shopper returns to checkout with the cart kept and saved details and addresses prefilled; a signed-in shopper goes straight to checkout. The earlier inline sign-in block above the details form is removed. With customer authentication v2 off, checkout is unchanged.
+
 ## Unreleased (storefront: the sign-in restart stops when the browser keeps no store cookies)
 
 - Storefront (Mac Guardian S1 on #205): the one automatic restart from `/account/sso` goes to `/account/via/sedra?retry=1`;

@@ -66,7 +66,8 @@ test("v2 phone page: mobile first, merchant country preselected, one-time-code r
   assert.match(r.html, /autocomplete="tel-national"/); assert.match(r.html, /inputmode="tel"/); assert.match(r.html, /type="tel"/)
   assert.match(r.text, /Sign in to continue/); assert.match(r.text, /Send code/); assert.match(r.text, /Continue with Apple/); assert.match(r.text, /Continue with Google/)
   assert.match(r.text, /Your cart is saved/)
-  assert.doesNotMatch(r.text, /guest|password|e-?mail/i)
+  assert.doesNotMatch(r.text, /guest|e-?mail address/i); assert.doesNotMatch(r.html, /type="password"|name="password"|Sedra account/i)
+  assert.match(r.html, /href="\/account\/earlier"/)
   // The merchant's country went to Core as a hint; Core's answer decides what is offered.
   assert.ok(h.st.calls.some((c) => c.path.includes("/auth/phone/config") && c.path.includes("country=SA")))
   assert.match(scriptSrc(r), /^script-src 'nonce-/)
@@ -85,7 +86,7 @@ test("v2 with phone not live: only Apple and Google (never an unavailable phone 
   assert.doesNotMatch(r.html, /name="phone"/)
   assert.match(r.text, /Continue with Apple/)
   const s = await h.get("/account/signin")
-  assert.equal(s.status, 200); assert.match(s.text, /Continue with Google/); assert.doesNotMatch(s.text, /guest|password/i)
+  assert.equal(s.status, 200); assert.match(s.text, /Continue with Google/); assert.doesNotMatch(s.text, /guest/i); assert.doesNotMatch(s.html, /type="password"|name="password"|Sedra account/i); assert.match(s.html, /href="\/account\/earlier"/); assert.match(s.html, /class="sbtn sbtn-google"/); assert.match(s.html, /class="sbtn sbtn-apple"/)
 })
 
 test("Apple / Google from the central account: a QA link makes Core start the flow in the QA context; without it the redirect is the plain one", async () => {
