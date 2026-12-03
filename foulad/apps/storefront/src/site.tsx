@@ -12,12 +12,17 @@ import { HERO_SIZES, imagePreload, responsiveSrcset, type ImagePreload } from ".
 import { Art, isArt } from "./art"
 
 /**
- * Website Studio hooks (docs/contracts/website-studio.md, proposed for Apple Build 17): on the Sedra theme every
- * editable region carries `data-sedra-id` (stable, survives reordering and theme switches) and `data-sedra-path` (the
- * JSON pointer of its value in the website configuration; a segment `@<id>` selects the array item with that id).
- * Other themes render without them, byte for byte as before.
+ * Website Studio hooks (docs/contracts/website-studio.md): every editable region carries `data-sedra-id` (stable,
+ * survives reordering and theme switches) and `data-sedra-path` (the JSON pointer of its value in the website
+ * configuration; a segment `@<id>` selects the array item with that id).
+ * The Sedra theme renders them on every page, as before. Every other theme renders them in a preview (the draft the
+ * Studio web view shows) so Sedra Apple can select a region whatever theme a business uses; the published page of a
+ * non-Sedra theme stays byte for byte as before.
  */
-export const studio = (ctx: Ctx, id: string, path: string): Record<string, string> => (ctx.render?.design === "sedra" ? { "data-sedra-id": id, "data-sedra-path": path } : {})
+export const studioOn = (ctx: Ctx): boolean => ctx.render?.design === "sedra" || ctx.preview === true
+/** The hero and split image regions on a non-Sedra theme (the Sedra theme's hero image keeps its own photo frame and is left as it was). */
+const studioImage = (ctx: Ctx, id: string, path: string): Record<string, string> => (ctx.render?.design === "sedra" ? {} : studio(ctx, id, path))
+export const studio = (ctx: Ctx, id: string, path: string): Record<string, string> => (studioOn(ctx) ? { "data-sedra-id": id, "data-sedra-path": path } : {})
 
 export type L = { en?: string; ar?: string } | null | undefined
 export const tx = (l: Locale, v: L) => (v ? (l === "ar" ? v.ar || v.en : v.en || v.ar) ?? "" : "")
@@ -117,12 +122,12 @@ export const OrderingSoon: FC<{ ctx: Ctx; about?: string }> = ({ ctx, about }) =
  * Responsive image: optimised library images (<sha>-o.<ext>) get WebP sizes 480/960/1600 via srcset; imported
  * catalog photos too, once CATALOG_IMAGE_SIZES is on (see image-sizes.ts). The original is always the src.
  */
-export const Pic: FC<{ src: string; alt?: string; sizes?: string; eager?: boolean; above?: boolean; low?: boolean; cls?: string }> = ({ src, alt, sizes, eager, above, low, cls }) => {
+export const Pic: FC<{ src: string; alt?: string; sizes?: string; eager?: boolean; above?: boolean; low?: boolean; cls?: string; attrs?: Record<string, string> }> = ({ src, alt, sizes, eager, above, low, cls, attrs }) => {
   const srcset = responsiveSrcset(src)
   // eager: the page's largest image (loaded at once, high priority). above: also on the first screen (loaded at once).
   return (
     <img src={src} alt={alt ?? ""} class={cls} loading={eager || above ? "eager" : "lazy"} decoding="async" {...(eager ? { fetchpriority: "high" } : low ? { fetchpriority: "low" } : {})}
-      {...(srcset ? { srcset, sizes: sizes ?? "(max-width: 760px) 100vw, 1120px" } : {})} />
+      {...(srcset ? { srcset, sizes: sizes ?? "(max-width: 760px) 100vw, 1120px" } : {})} {...(attrs ?? {})} />
   )
 }
 
@@ -225,13 +230,13 @@ export const Sections: FC<{ ctx: Ctx; sections: any[]; products: Record<number, 
           )
           if (ctx.render?.design === "sedra" && s.image_url && !s.layout) return <section {...id} {...at} class={cls(s, "hero hero-photo")}>{text}<div class="photo-frame" {...studio(ctx, `${sid}:image`, `${sp}/image_url`)}><Photo src={s.image_url} mobile={s.image_mobile_url} alt={tx(l, s.image_alt)} eager /></div></section>
           if (art) return <section {...id} {...at} class={cls(s, "hero hero-art")}>{text}<Art kind={art} /></section>
-          if (layout === "split" && s.image_url) return <section {...id} {...at} class={cls(s, "hero hero-split")}>{text}<Pic src={s.image_url} alt={tx(l, s.image_alt)} eager sizes="(max-width: 760px) 100vw, 560px" /></section>
+          if (layout === "split" && s.image_url) return <section {...id} {...at} class={cls(s, "hero hero-split")}>{text}<Pic src={s.image_url} alt={tx(l, s.image_alt)} eager sizes="(max-width: 760px) 100vw, 560px" attrs={studioImage(ctx, `${sid}:image`, `${sp}/image_url`)} /></section>
           // An overlay image is a real <img> (responsive sources, high priority, preloaded in the head), not a CSS background.
           const img = overlayHero(s)
           const srcset = img ? responsiveSrcset(s.image_url) : null
           return (
             <section {...id} {...at} class={cls(s, `hero${s.image_url ? " with-image" : ""}${img ? " has-img" : ""}${layout === "center" ? " al-center" : ""}`)} style={s.image_url && !img ? `--hero:url("${encodeURI(s.image_url)}")` : undefined}>
-              {img ? <img class="hero-bg" src={s.image_url} alt="" loading="eager" decoding="async" fetchpriority="high" {...(srcset ? { srcset, sizes: HERO_SIZES } : {})} /> : null}
+              {img ? <img class="hero-bg" src={s.image_url} alt="" loading="eager" decoding="async" fetchpriority="high" {...(srcset ? { srcset, sizes: HERO_SIZES } : {})} {...studioImage(ctx, `${sid}:image`, `${sp}/image_url`)} /> : null}
               {text}
             </section>
           )

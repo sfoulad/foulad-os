@@ -1,5 +1,5 @@
 import { FEATURE_ICONS, SECTION_ANIMATIONS, Section } from "./website"
-import { PLATFORM_MEDIA_BASE, PRESET_IDS, SEDRA_PRESETS, SEDRA_THEME_ID, platformImage } from "./themes"
+import { LATEST, PLATFORM_MEDIA_BASE, PRESET_IDS, SEDRA_PRESETS, SEDRA_THEME_ID, platformImage } from "./themes"
 import { PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS } from "./apple-fm/shapes"
 
 /**
@@ -12,8 +12,12 @@ export const STUDIO_VERSION = 1
 
 const sectionTypes = () => (Section.options as any[]).map((o) => String(o.shape.type.value))
 
-/** Themes whose storefront renders data-sedra-id / data-sedra-path (one list, read by website.themes.list and here). */
-export const STUDIO_THEME_IDS: readonly string[] = [SEDRA_THEME_ID]
+/**
+ * Themes whose storefront renders data-sedra-id / data-sedra-path (one list, read by website.themes.list and here).
+ * The storefront renders them for every theme (always on the Sedra theme, in a preview on the others), so this is every
+ * theme in the registry: a new theme manifest is a Studio theme without a code change here.
+ */
+export const STUDIO_THEME_IDS: readonly string[] = LATEST.map((m) => m.id)
 export const isStudioTheme = (id: string) => STUDIO_THEME_IDS.includes(id)
 
 /** Website paths that belong to the business profile: the same lists that produce profile_owned_key on a draft write. */
@@ -67,7 +71,7 @@ export function studioContract() {
     addressing: {
       id_attribute: "data-sedra-id",
       path_attribute: "data-sedra-path",
-      rendered_by: `The storefront renders both attributes on every editable region of the "${SEDRA_THEME_ID}" theme (preview and published pages). Other themes do not render them.`,
+      rendered_by: `The storefront renders both attributes on every editable region of every theme in a preview (the draft in the Studio web view). The "${SEDRA_THEME_ID}" theme also renders them on its published pages; the published pages of the other themes do not carry them.`,
       studio_themes: [...STUDIO_THEME_IDS],
       studio_themes_note: "website.themes.list and website.themes.get carry studio: true for these themes.",
       path_syntax: "JSON pointer into the website configuration (website.get draft). A segment starting with @ selects the array item whose id equals the rest of the segment, so a path survives reordering; a numeric segment is a plain index.",

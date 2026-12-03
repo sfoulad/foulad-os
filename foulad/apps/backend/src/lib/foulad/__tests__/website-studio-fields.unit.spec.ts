@@ -5,14 +5,17 @@
  */
 import { studioContract, describeField, isStudioTheme, profileOwnedPaths, sectionFields } from "../website-studio"
 import { Section } from "../website"
+import { LATEST } from "../themes"
 import { PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS } from "../apple-fm/shapes"
 import { z } from "zod"
 
 describe("website studio contract additions", () => {
-  it("names the themes that render data-sedra-id (the Sedra theme only)", () => {
-    expect(isStudioTheme("sedra")).toBe(true)
-    expect(isStudioTheme("classic")).toBe(false)
-    expect(studioContract().addressing.studio_themes).toEqual(["sedra"])
+  it("names every registered theme as rendering data-sedra-id (the storefront renders them on all themes)", () => {
+    const ids = LATEST.map((m) => m.id)
+    expect(ids).toEqual(expect.arrayContaining(["sedra", "retail", "services", "salon", "boutique", "cafe", "noir", "hybrid"]))
+    for (const id of ids) expect(isStudioTheme(id)).toBe(true)
+    expect(isStudioTheme("not-a-theme")).toBe(false)
+    expect(studioContract().addressing.studio_themes).toEqual(ids)
   })
 
   it("describes every section type's fields, with localized texts as {en, ar}", () => {

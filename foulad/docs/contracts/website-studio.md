@@ -154,7 +154,13 @@ Open questions for Apple are listed in the PR description of the Core change.
 ## 8. Additions requested by Apple (2026-12-03, additive)
 
 - `website.themes.list` and `website.themes.get`: each theme carries `studio: true|false`, true when its storefront renders
-  `data-sedra-id` / `data-sedra-path` (today `sedra` only). `studio.addressing.studio_themes` lists the same ids.
+  `data-sedra-id` / `data-sedra-path`. Every registered theme renders them (2026-12-03 update: Sedra Apple needs region
+  selection whatever theme a business uses), so `studio` is true for all of them. `studio.addressing.studio_themes` lists
+  the same ids, derived from the theme registry. Where they render: on every theme in a preview (the draft shown in the
+  Studio web view, the preview bar is visible); the `sedra` theme also renders them on its published pages, and the
+  published pages of every other theme stay without them, byte for byte as before. Ids and paths are the same on every
+  theme (`header`, `header.logo`, `announcement`, `footer`, `<section id>`, `<section id>:<field>`); the hero image region
+  `<section id>:image` (`.../image_url`) is addressable on the other themes too.
 - `studio.sections.fields`: per section type, every field with `type` (`text`, `enum`, `string`, `number`, `boolean`,
   `array`, `object`, ...), `localized` (true means `{en, ar}`), `optional`, `values` for enums and `item` for arrays and
   objects. Derived from the live section schemas.
