@@ -7,7 +7,10 @@
   businesses that explicitly allow guest checkout (`settings.checkout.guest_checkout = true`; they keep it under customer
   authentication v2), with `checked` (production businesses; QA and test businesses excluded), `count`,
   `sign_in_required_explicitly`, `platform_default`, `customer_auth_v2` and `generated_at`. Each item: `id`, `handle`,
-  `name`, `status` (the business status).
+  `name`, `status` (the business status). `truncated` is true when there are more businesses than one read covers.
+- Web admin (api.sedra.one/app, Sedra page): a **Guest checkout** tab shows the same report from
+  `GET /admin/foulad/checkout/guest-audit` (admin user session, platform administrators only, server-checked; same
+  function as the app endpoint). Merchants, API clients and AI connections are refused.
 
 ## Unreleased (customer authentication v2: guest checkout follows the merchant's policy, owner decision 2026-12-03)
 

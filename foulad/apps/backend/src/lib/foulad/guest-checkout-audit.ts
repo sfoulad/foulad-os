@@ -9,8 +9,13 @@ import { customerAuthV2Mode } from "./customer-auth-v2"
  * (handle "qa-" or settings.test_business) are left out. Businesses with no choice follow the platform default and are
  * counted, not listed.
  */
+const MAX_ROWS = 10000
+
 export async function guestCheckoutAudit(container: any, now: Date = new Date()) {
-  const rows: any[] = await container.resolve(TENANT_MODULE).listTenants({}, { take: 10000, select: ["id", "handle", "name", "status", "settings"] })
+  const rows: any[] = await container.resolve(TENANT_MODULE).listTenants({}, { take: MAX_ROWS + 1, select: ["id", "handle", "name", "status", "settings"] })
+  // More businesses than one read covers: say so instead of reporting a partial list as complete.
+  const truncated = rows.length > MAX_ROWS
+  if (truncated) rows.length = MAX_ROWS
   const production = rows.filter((t) => !isTestBusiness(t))
   const explicit = (t: any) => {
     const s = typeof t.settings === "string" ? (() => { try { return JSON.parse(t.settings) } catch { return null } })() : t.settings
@@ -22,6 +27,7 @@ export async function guestCheckoutAudit(container: any, now: Date = new Date())
     .sort((a, b) => String(a.handle).localeCompare(String(b.handle)))
   return {
     generated_at: now.toISOString(),
+    truncated,
     customer_auth_v2: customerAuthV2Mode(),
     /** Production businesses checked (QA and test businesses excluded). */
     checked: production.length,
