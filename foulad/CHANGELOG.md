@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (native AI control follow-ups: owner-only price cuts and resume, targeted re-check write; stacks on #189)
+
+- Core, control follow-ups (stacks on #189; additive): (D1) lowering any `model_prices` entry and `resume: true` are owner-only (`owner_only`, `fields`); raising a price and suspending stay open to any platform admin. (D2) the automatic Core re-check writes one statement per business (`jsonb_set` on that business's `core_checks`, only while its record exists), so it can never overwrite an approval or deactivation saved after its read. (D3) the owner's approval re-runs the Core checks when the latest automatic re-check failed, even with an old `passed_at`.
+
 ## Unreleased (native AI: Claude network client, model routing, allow-list of businesses; off until configured)
 
 - Core: the Claude provider has a real client (`fetch` to the Messages API, key read from `ANTHROPIC_API_KEY` at call time, `anthropic-version` header, timeout and abort, one attempt, no retry, no SDK dependency), wired into the production provider. It still makes no call unless the existing gates are open (key present, production runtime or the owner's one-off flag, `SEDRA_NATIVE_AI=enabled`, runtime switch, allow-list, activation, verified credits, ceilings). Logs carry request id, model, usage and stop reason only. API error answers settle as failed runs with zero usage; timeouts keep charging the whole reservation.

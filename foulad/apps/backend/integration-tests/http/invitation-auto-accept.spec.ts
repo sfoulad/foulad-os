@@ -109,7 +109,10 @@ medusaIntegrationTestRunner({
         expect(await eventually(inv.id, "accepted")).toBe(true)
         expect(await invitation(inv.id)).toMatchObject({ status: "accepted", accepted_by: me.id })
         expect((await memberships(me.id)).map((m: any) => m.tenant_id)).toEqual([shop.id])
-        const [a] = await acceptAudits(me.id)
+        // The background acceptance writes its audit row after the invitation update: wait for it too.
+        let audits: any[] = []
+        for (let i = 0; i < 50 && !audits.length; i++) { audits = await acceptAudits(me.id); if (!audits.length) await new Promise((r) => setTimeout(r, 100)) }
+        const [a] = audits
         expect(a.input_redacted).toMatchObject({ invitation_id: inv.id, via: "session_refresh" })
         const after = await api.get("/sedra/app/me", H(r.data.access_token))
         expect(after.data.businesses.map((b: any) => b.tenant_id)).toEqual([shop.id])
