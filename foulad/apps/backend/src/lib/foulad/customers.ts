@@ -8,7 +8,7 @@ import { audit } from "./admin-audit"
 import { resolveAddress } from "./website-address"
 import type { Actor } from "./authz"
 import { isLocalDevelopment } from "./runtime-env"
-import { AMR_OF, assertCustomerTokenCurrent } from "./customer-auth"
+import { AMR_OF, assertCustomerTokenCurrent, assertHandoffCurrent } from "./customer-auth"
 import { jwtExpiresIn } from "./customer-session"
 import { customerAuthV2 } from "./customer-auth-v2"
 import { testEmailSql } from "./test-accounts"
@@ -328,6 +328,8 @@ export async function exchangeHandoff(c: C, tenantId: string, code: string, veri
   const auth = c.resolve(Modules.AUTH)
   const ai = await auth.retrieveAuthIdentity(h.auth_identity_id, { relations: ["provider_identities"] })
   if (ai.app_metadata?.customer_id !== h.customer_id) throw new FouladError("unauthenticated", "Account changed", { reason: "invalid_code" })
+  // A sign-out (or support recovery) after the code was issued: the code cannot bring the old session to this store.
+  assertHandoffCurrent(ai.app_metadata, typeof h.auth_time === "number" ? h.auth_time : null)
   const { http } = c.resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
   const pi = ai.provider_identities?.[0]
   // sedra_amr is derived from the auth identity's method here (never copied from the inbound token). A phone session

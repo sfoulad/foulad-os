@@ -113,6 +113,9 @@ export async function resolveSite(env: Env, params: Record<string, string>, hint
 const publicCache = new Map<string, { at: number; value: any }>()
 const PUBLIC_TTL_MS = 30_000
 
+/** Customer API paths that never need (and must not be blocked by) a session: public reads and sign-in starts. */
+const PUBLIC_CUSTOMER_PATHS = /^\/auth\/(providers|phone\/config|phone\/start|email\/start)(\?|$)/
+
 export class Store {
   /** Inputs added to public cache keys; set by the storefront per request. */
   hints?: KeyHints
@@ -125,8 +128,18 @@ export class Store {
   private memo = new Map<string, Promise<any>>()
   /** D15 criterion 8: the checkout confirmation token, sent with payment-session creation and cart completion. */
   confirmation?: string
+  /**
+   * Set when Core answered 401 to a call that carried the shopper's session token (sign-out elsewhere: `session_revoked`, or an expired or
+   * unknown token). The Worker then drops the session cookies and treats the visitor as signed out (index.tsx, session-rejected.ts).
+   */
+  sessionRejected: { reason: string } | null = null
 
   constructor(private env: Env, private customerToken?: string) {}
+
+  /** Records a 401 to an authenticated call (only when a token was sent: a failed sign-in is not a rejected session). */
+  private noteStatus(status: number, json: any, sent: boolean) {
+    if (status === 401 && sent && !this.sessionRejected) this.sessionRejected = { reason: String(json?.error?.details?.reason ?? json?.details?.reason ?? "unauthorized") }
+  }
 
   /** The shopper's IP, signed for Core, when the secret is configured (client-ip.ts). */
   private ipHeaders() {
@@ -170,6 +183,7 @@ export class Store {
       body: body ? JSON.stringify(body) : undefined,
     }, hasAuth || !opts.publicCache) // only reads marked public can ever be cached
     const json: any = r.json ?? {}
+    this.noteStatus(r.status, json, hasAuth)
     if (!r.ok) throw new StoreApiError(r.status, json?.message ?? `HTTP ${r.status}`, json)
     if (isolateOnly) {
       if (publicCache.size > 500) publicCache.clear()
@@ -350,18 +364,28 @@ export class Store {
   async customer(method: string, path: string, body?: unknown, opts: { central?: boolean; headers?: Record<string, string> } = {}) {
     // A write can change what later reads in this request return (cart, wishlist, account).
     if (method !== "GET") this.memo.clear()
+    // Sign-in starts and public reads need no session: an old token must never make a new sign-in fail.
+    const token = PUBLIC_CUSTOMER_PATHS.test(path) ? undefined : this.customerToken
     const r = await core(this.env, this.hints, `/sedra/customer${path}`, {
       method,
-      headers: { "content-type": "application/json", ...(await this.ipHeaders()), ...(!opts.central && this.env.PUBLISHABLE_KEY ? { "x-publishable-api-key": this.env.PUBLISHABLE_KEY } : {}), ...(this.customerToken ? { authorization: `Bearer ${this.customerToken}` } : {}), ...(opts.headers ?? {}) },
+      headers: { "content-type": "application/json", ...(await this.ipHeaders()), ...(!opts.central && this.env.PUBLISHABLE_KEY ? { "x-publishable-api-key": this.env.PUBLISHABLE_KEY } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...(opts.headers ?? {}) },
       body: body ? JSON.stringify(body) : undefined,
     }, true)
     const json: any = r.json ?? {}
+    this.noteStatus(r.status, json, !!token)
     if (!r.ok) throw new StoreApiError(r.status, json?.error?.user_message?.en ?? json?.error?.message ?? `HTTP ${r.status}`, json)
     return json
   }
   /** D15 criterion 8: Core revalidates the cart (prices, discounts, tax, delivery, stock) and issues the confirmation to show and send back. */
   checkoutConfirmation(cartId: string) {
     return this.call("POST", `/store/sedra/carts/${cartId}/checkout-confirmation`, {}, { auth: true }).then((r) => r.confirmation as CheckoutConfirmation)
+  }
+  /**
+   * Sign-out everywhere: asks Core to end ALL of this customer's sessions (every device, every store, custom domains, copied tokens).
+   * Core takes the customer from the token only. Throws StoreApiError; callers sign out locally whatever happens (revokeSessionsBestEffort).
+   */
+  revokeSessions() {
+    return this.customer("POST", "/account/sessions/revoke", {}, { central: true })
   }
   /** A refreshed session token (Core keeps the real sign-in time; refused 90 days after it). */
   refreshToken() {
