@@ -1,4 +1,5 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
+import jwt from "jsonwebtoken"
 import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { provisionTenant } from "../../src/lib/foulad/provision"
@@ -62,6 +63,7 @@ medusaIntegrationTestRunner({
           { tenant_id: ctx.other.id, actor_type: "user", actor_id: ctx.otherOwner, role: "owner" },
         ])
         const adminId = await user(`admin${stamp}${n}@wfd.bh`)
+        ctx.adminId = adminId
         await tenants.createPlatformAdmins({ user_id: adminId })
         ctx.admin = (await issueSession(c, adminId, "email")).access_token
         ctx.nonAdmin = (await issueSession(c, ctx.ownerId, "email")).access_token
@@ -226,6 +228,37 @@ medusaIntegrationTestRunner({
         const flagOff: any = await withFlag("", () => applyWorkforceDefaultsTo(getContainer(), { all: true }, { mode: "apply", actorId: "x" }))
         expect(flagOff.skipped).toBe("living_workforce_disabled")
       })
+      it("the admin dashboard (Sedra page, Workforce tab): Medusa admin session, platform admins only, named businesses only, same result and audit", async () => {
+        const url = "/admin/foulad/workforce/defaults"
+        const c = getContainer()
+        const secret = (c.resolve(ContainerRegistrationKeys.CONFIG_MODULE) as any).projectConfig.http.jwtSecret
+        const adminToken = (userId: string) => jwt.sign({ actor_id: userId, actor_type: "user", auth_identity_id: `authid_${userId}`, app_metadata: { user_id: userId } }, secret, { expiresIn: "1h" })
+        const A = (userId: string) => H(adminToken(userId))
+        // No admin session at all, a non-platform-admin admin user, and the shopper/app bearer are all refused.
+        expect((await api.get(url, { validateStatus: () => true })).status).toBe(401)
+        expect((await api.post(url, { mode: "preview", handles: [ctx.shop.handle] }, A(ctx.ownerId))).status).toBe(403)
+        expect((await api.get(url, A(ctx.ownerId))).status).toBe(403)
+        expect((await api.post(url, { mode: "preview", handles: [ctx.shop.handle] }, H(ctx.admin))).status).toBe(401)
+        // Validation: mode has no default, "all" is not offered here, handles are exact.
+        expect((await api.post(url, { handles: [ctx.shop.handle] }, A(ctx.adminId))).status).toBe(400)
+        expect((await api.post(url, { mode: "apply", all: true }, A(ctx.adminId))).status).toBe(400)
+        expect((await api.post(url, { mode: "apply", handles: ["Not A Handle"] }, A(ctx.adminId))).status).toBe(400)
+        expect((await api.get(url, A(ctx.adminId))).data).toMatchObject({ version: 1, source: "default v1" })
+
+        const preview = await api.post(url, { mode: "preview", handles: [ctx.shop.handle] }, A(ctx.adminId))
+        expect(preview.status).toBe(200)
+        expect(preview.data.totals).toMatchObject({ businesses: 1, created: SAFE_KEYS.length, kept: 0 })
+        expect(await rowsOf(ctx.shop.id)).toHaveLength(0)
+        const applied = await api.post(url, { mode: "apply", handles: [ctx.shop.handle] }, A(ctx.adminId))
+        expect(applied.data.totals).toMatchObject({ businesses: 1, created: SAFE_KEYS.length, kept: 0 })
+        expect(await rowsOf(ctx.shop.id)).toHaveLength(SAFE_KEYS.length)
+        expect(await rowsOf(ctx.other.id)).toHaveLength(0)
+        const again = await api.post(url, { mode: "apply", handles: [ctx.shop.handle] }, A(ctx.adminId))
+        expect(again.data.totals).toMatchObject({ businesses: 1, created: 0, kept: SAFE_KEYS.length })
+        const audits = await (c.resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ capability: "workforce.defaults.apply", actor_id: ctx.adminId }, { take: 20 })
+        expect(audits.some((a: any) => a.action_class === "write" && a.result_summary?.totals?.created === SAFE_KEYS.length)).toBe(true)
+      })
+
     })
   },
 })
