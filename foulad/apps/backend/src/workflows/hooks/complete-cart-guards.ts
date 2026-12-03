@@ -22,7 +22,7 @@ async function alreadyCompleted(container: any, id: string) {
  * the order is created and before payment authorization; a thrown error stops the workflow (and its compensation
  * reverts a payment that was already captured, see ADR 0016).
  */
-export async function validateCartCompletion({ input, cart }: { input: any; cart: any }, { container }: { container: any }) {
+export async function validateCartCompletion({ input, cart }: { input: any; cart: any }, { container, idempotencyKey }: { container: any; idempotencyKey?: string }) {
   const id = cart?.id ?? input.id
   await assertCartMayComplete(container, id)
   // Checkout authentication policy, cart-level: a cart that needs sign-in (strictest business in it) only becomes an
@@ -44,7 +44,7 @@ export async function validateCartCompletion({ input, cart }: { input: any; cart
   // A change between the HTTP guard and this point (a concurrent price change) aborts the completion: no order, reconfirmation.
   try {
     // In-person device vending carts are created and completed by Core for a device (no shopper to confirm).
-    if ((await customerAuthV2ForCart(container, id)) && !(await isDeviceVendCart(container, id))) await assertStillConfirmed(container, id)
+    if ((await customerAuthV2ForCart(container, id)) && !(await isDeviceVendCart(container, id))) await assertStillConfirmed(container, id, idempotencyKey)
   } catch (e: any) {
     throw new MedusaError(MedusaError.Types.NOT_ALLOWED, String(e?.message ?? e))
   }

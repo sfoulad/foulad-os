@@ -14,6 +14,13 @@ test("production today: phone test numbers only is not offered", () => {
   assert.deepEqual(offeredMethods(p), none)
 })
 
+test("QA context, providers still test_only: Core sets the top-level apple and google (qa_test_only_providers), so the storefront shows both buttons", () => {
+  const p = { email: false, apple: true, google: true, phone: true, customer_auth_v2: true, qa_test_only_providers: true, methods: { apple: { available: true, production: false, status: "test_only" }, google: { available: true, production: false, status: "test_only" }, phone: { available: true, production: false, status: "test_only" } } }
+  assert.deepEqual(offeredMethods(p), { ...none, apple: true, google: true, phone: true })
+  // The same detail without Core's top-level flag (a real store, as today): nothing is shown.
+  assert.deepEqual(offeredMethods({ ...p, apple: false, google: false, phone: false }), none)
+})
+
 test("an older Core without detail: the booleans decide", () => {
   assert.deepEqual(offeredMethods({ email: true, apple: false, google: true, phone: false }), { ...none, email: true, google: true })
 })

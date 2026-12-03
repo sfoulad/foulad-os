@@ -38,6 +38,24 @@ test("a QA response is never indexed or cached and does not leak the link throug
   assert.match(r.headers.get("x-robots-tag"), /noindex.*nofollow.*noarchive/)
   assert.equal(r.headers.get("cache-control"), "private, no-store")
   assert.equal(r.headers.get("cdn-cache-control"), null)
-  assert.equal(r.headers.get("referrer-policy"), "no-referrer")
+  assert.equal(r.headers.get("referrer-policy"), "same-origin")
   assert.equal(r.headers.get("content-type"), "text/html")
+})
+
+import { qaOAuthStartUrl } from "../src/qa-link.ts"
+
+test("QA OAuth start: the Worker calls Core with the QA link header (manual redirect) and follows only a provider URL", async () => {
+  const seen = []
+  const ok = async (url, init) => { seen.push({ url, init }); return new Response(null, { status: 302, headers: { location: "https://accounts.google.com/o/oauth2/v2/auth?state=s" } }) }
+  assert.equal(await qaOAuthStartUrl(ok, "https://api.sedra.one/", "google", "https://sedra.one/account/authorize?x=1", T), "https://accounts.google.com/o/oauth2/v2/auth?state=s")
+  assert.equal(seen[0].url, "https://api.sedra.one/sedra/customer/auth/google/start?return_to=" + encodeURIComponent("https://sedra.one/account/authorize?x=1"))
+  assert.equal(seen[0].init.redirect, "manual"); assert.equal(seen[0].init.headers["x-sedra-qa-link"], T)
+  const apple = async () => new Response(null, { status: 302, headers: { location: "https://appleid.apple.com/auth/authorize?state=s" } })
+  assert.match(await qaOAuthStartUrl(apple, "https://api.sedra.one", "apple", "https://sedra.one/account", T), /^https:\/\/appleid\.apple\.com\//)
+  // Anything else (a foreign Location, an error, no Location, a network failure) is null: the caller falls back to the plain redirect.
+  const foreign = async () => new Response(null, { status: 302, headers: { location: "https://evil.example/auth" } })
+  const err = async () => new Response("{}", { status: 409 })
+  const none = async () => new Response(null, { status: 302 })
+  const boom = async () => { throw new Error("network") }
+  for (const f of [foreign, err, none, boom]) assert.equal(await qaOAuthStartUrl(f, "https://api.sedra.one", "google", "https://sedra.one/account", T), null)
 })
