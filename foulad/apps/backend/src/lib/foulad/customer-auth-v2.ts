@@ -11,11 +11,11 @@ export { isFlaggedTestBusiness }
  * and checkout behave exactly as before (ADR 0016: guest checkout allowed unless a business opts out, email code,
  * email and password, Apple, Google and phone for shoppers).
  *
- * SEDRA_CUSTOMER_AUTH_V2=1 switches the platform to the owner's customer authentication policy of 2026-12-02. The
- * owner sets it only after the sign-in methods are configured (a method must be live, otherwise checkout is refused,
- * never opened to guests):
- * - every storefront and marketplace checkout needs an authenticated customer (a business's guest_checkout setting
- *   is ignored and cannot be turned on);
+ * SEDRA_CUSTOMER_AUTH_V2=1 switches the platform to the owner's customer authentication policy of 2026-12-02, as
+ * amended on 2026-12-03. The owner sets it only after the sign-in methods are configured (a method must be live,
+ * otherwise a checkout that requires sign-in is refused, never opened to guests):
+ * - guest checkout follows the merchant's configured checkout policy: the platform default is "sign-in required", and a
+ *   business that explicitly sets guest_checkout=true allows guests (a marketplace cart follows its strictest business);
  * - the only customer sign-in methods are mobile number with a code, Apple and Google;
  * - customer email codes, customer email and password sign-in and registration are closed, in the API as well as in
  *   the storefront.

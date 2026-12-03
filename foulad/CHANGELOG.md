@@ -4,6 +4,10 @@
 
 - Core: `mintCustomerToken` reads the clock once and uses it for `iat`, `auth_time` (on a fresh sign-in) and the session lifetime. Before, `auth_time` and `iat` came from two readings and differed by a second when a second boundary fell between them, which made the D15 unit test fail intermittently in CI. New regression test forces that boundary. No contract change.
 
+## Unreleased (customer authentication v2: guest checkout follows the merchant's policy, owner decision 2026-12-03)
+
+- Core, customer authentication v2 (`SEDRA_CUSTOMER_AUTH_V2=1|qa`; flag off is unchanged): guest checkout is available according to the merchant's configured checkout policy. The platform default under v2 stays sign-in required; a business that explicitly sets `guest_checkout: true` allows guests and that choice wins. `checkout.settings.set { guest_checkout: true }` is now accepted (no more `guest_checkout_not_available`, kept as a retired reason text); the checkout policy (`guest_checkout`, `sign_in_required`, `source` now `business` or `platform_default` instead of `platform_policy`, `platform_default`) and the cart completion and payment-session guards follow it, a marketplace cart follows its strictest business. Unchanged: email codes and email/password stay closed for customers under v2, `sign_in_unavailable` when sign-in is required with no live method, `qa` isolation, device vending exemption, tenant isolation and audit. Docs and capability descriptions updated.
+
 ## Unreleased (website.status: report the published theme)
 
 - Core, `website.status` (owner-reported: the selected theme looked live while customers still saw the previous one): `theme_id` is the draft's selected theme, which goes live only when the draft is published. Additive: `draft_theme_id` (same value), `published_theme_id` (the theme of the live published version, which is what customers see) and `theme_change_unpublished` (true when they differ). A theme switch now also counts as an unpublished change in `draft_has_unpublished_changes`. The storefront renderer is unchanged: it already renders the published version's theme.
