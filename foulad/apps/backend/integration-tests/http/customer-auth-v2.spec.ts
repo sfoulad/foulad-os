@@ -7,7 +7,8 @@ jest.setTimeout(240 * 1000)
 /**
  * Customer authentication v2 (D15, ADR 0019) over real HTTP and Postgres, in both flag states. Flag off: guests still
  * reach the cart-completion guard's pass-through and the customer email and password routes still answer. Flag on:
- * cart completion refuses a guest (401), the customer email code, password and registration routes answer 403
+ * cart completion refuses a guest (401) on a business with no checkout setting, but lets a guest through on a business
+ * that explicitly set guest_checkout=true (owner 2026-12-03), the customer email code, password and registration routes answer 403
  * `customer_sign_in_method_retired`, the staff password route is untouched, and the providers answer announces v2.
  * Nothing here sends an email or an SMS or calls an external service.
  */
@@ -19,18 +20,26 @@ medusaIntegrationTestRunner({
     const saved = process.env[FLAG]
     afterEach(() => { if (saved === undefined) delete process.env[FLAG]; else process.env[FLAG] = saved })
     const store = { headers: { "x-publishable-api-key": "" }, validateStatus: () => true }
+    const guestStore = { headers: { "x-publishable-api-key": "" }, validateStatus: () => true }
     let cartId: string
+    let guestCartId: string
 
     beforeEach(async () => {
       const c = getContainer()
-      // A business that stored guest_checkout=true: under v2 that choice must be ignored.
-      const t = await provisionTenant(c, { handle: "authv2", name: "Auth V2", settings: { test_business: true, checkout: { guest_checkout: true } } })
+      // A business with no checkout setting: under v2 the platform default (sign-in required) applies.
+      const t = await provisionTenant(c, { handle: "authv2", name: "Auth V2", settings: { test_business: true } })
       store.headers["x-publishable-api-key"] = t.publishable_key as string
       const svc: any = c.resolve(TENANT_MODULE)
       expect((await svc.retrieveTenant(t.tenant.id)).id).toBe(t.tenant.id)
       const cart = await api.post("/store/carts", { region_id: t.region_id, email: "guest@sedra-it.invalid" }, store)
       expect(cart.status).toBe(200)
       cartId = cart.data.cart.id
+      // A business that explicitly allows guests: under v2 that explicit choice wins.
+      const g = await provisionTenant(c, { handle: "authv2-guest", name: "Auth V2 Guest", settings: { test_business: true, checkout: { guest_checkout: true } } })
+      guestStore.headers["x-publishable-api-key"] = g.publishable_key as string
+      const gcart = await api.post("/store/carts", { region_id: g.region_id, email: "guest2@sedra-it.invalid" }, guestStore)
+      expect(gcart.status).toBe(200)
+      guestCartId = gcart.data.cart.id
     })
 
     const retired = (r: any) => {
@@ -65,11 +74,20 @@ medusaIntegrationTestRunner({
       })
       afterEach(() => { delete process.env.CUSTOMER_PHONE_SIGNIN; delete process.env.FIREBASE_PROJECT_ID })
 
-      it("cart completion refuses a guest with 401 sign_in_required, although the business stored guest_checkout=true", async () => {
+      it("cart completion refuses a guest with 401 sign_in_required on a business with no checkout setting", async () => {
         const r = await api.post(`/store/carts/${cartId}/complete`, {}, store)
         expect(r.status).toBe(401)
         expect(r.data.code).toBe("sign_in_required")
         expect(r.data.error.details.reason).toBe("sign_in_required")
+      })
+
+      it("a business that explicitly set guest_checkout=true lets a guest cart through the sign-in guard (the merchant's choice wins)", async () => {
+        const r = await api.post(`/store/carts/${guestCartId}/complete`, {}, guestStore)
+        expect(r.data?.code).not.toBe("sign_in_required")
+        expect([401, 403]).not.toContain(r.status)
+        const policy = await api.get(`/store/sedra/carts/${guestCartId}/checkout-policy`, guestStore)
+        expect(policy.status).toBe(200)
+        expect(policy.data.checkout).toMatchObject({ sign_in_required: false, may_checkout: true, customer_auth_v2: true })
       })
 
       it("the customer password routes and self-registration are closed (403), the staff route is not matched", async () => {

@@ -78,13 +78,14 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   no_eligible_sign_in_method: { en: "You can't require customers to sign in yet: no eligible sign-in method (email code, Google or Apple) is available for customers. Guest checkout stays on.", ar: "لا يمكنك اشتراط تسجيل دخول العملاء بعد: لا توجد طريقة دخول مؤهلة (رمز البريد أو Google أو Apple) متاحة للعملاء. يبقى الشراء كضيف مفعّلًا." },
   sign_in_unavailable: { en: "This store requires a verified account to order, and account verification isn't available right now. Please contact the store.", ar: "يتطلب هذا المتجر حسابًا موثّقًا لإتمام الطلب، وتوثيق الحساب غير متاح حاليًا. يرجى التواصل مع المتجر." },
   contact_unverified: { en: "Verify your email or phone number to place your order.", ar: "أكّد بريدك الإلكتروني أو رقم هاتفك لإتمام طلبك." },
-  // Customer authentication v2 (ADR 0019): mobile number, Apple and Google only; no guest checkout.
+  // Customer authentication v2 (ADR 0019): mobile number, Apple and Google only; guest checkout follows the merchant's policy (owner 2026-12-03).
   customer_sign_in_method_retired: { en: "This sign-in method is no longer available. Sign in with your mobile number, Apple or Google.", ar: "طريقة تسجيل الدخول هذه لم تعد متاحة. سجّل الدخول برقم هاتفك المحمول أو Apple أو Google." },
   // Final-confirmation revalidation (D15 criterion 8): the live texts name what changed (checkout-confirmation.ts).
   confirmation_required: { en: "Please review your order and confirm it before paying.", ar: "يُرجى مراجعة طلبك وتأكيده قبل الدفع." },
   total_changed: { en: "Your order total changed. Please review it and confirm again. You have not been charged.", ar: "تغيّر إجمالي طلبك. يُرجى مراجعته والتأكيد مرة أخرى. لم يتم خصم أي مبلغ منك." },
   stock_changed: { en: "Some items are no longer available in the quantity you chose. You have not been charged.", ar: "بعض المنتجات لم تعد متوفرة بالكمية التي اخترتها. لم يتم خصم أي مبلغ منك." },
   payment_amount_changed: { en: "The payment amount no longer matches your order total. Please confirm again. You have not been charged.", ar: "مبلغ الدفع لم يعد يطابق إجمالي طلبك. يُرجى التأكيد مرة أخرى. لم يتم خصم أي مبلغ منك." },
+  // Retired 2026-12-03: no longer raised (guest_checkout=true is accepted under v2); kept so older clients still resolve the text.
   guest_checkout_not_available: { en: "Guest checkout is not available: every order needs a signed-in customer.", ar: "الشراء كضيف غير متاح: يتطلب كل طلب تسجيل دخول العميل." },
   // Shopper phone sign-in (ADR 0018).
   phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },
