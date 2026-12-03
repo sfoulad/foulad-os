@@ -42,10 +42,11 @@ permissions, schedules, pricing, inventory and publishing state.
 - `prefers-reduced-motion` respected.
 
 **Conflicts found:**
-- **C1 Specialist roles.** In code, Noor = **Customer Support** and Maryam = **Marketing**
-  (`lib/foulad/specialist-identity.ts:43-50`), and `website.*`/`promotions.*` approvals route to `marketing`
-  (`lib/foulad/office.ts:49-59`). The owner's brief has Noor on marketing, Maryam on consent, Zain on margins.
-  All logic here uses **keys**: campaign work is key `marketing`. Names are display only. The defaults are Q1.
+- **C1 Specialist roles (resolved, owner decision 2026-12-02).** The earlier draft had Noor on support and Maryam on
+  marketing; Core's defaults are now Noor = **Marketing** and Maryam = **Customer Support**
+  (`lib/foulad/specialist-identity.ts`, `SPECIALIST_DEFAULTS`), and `website.*`/`promotions.*` approvals route to
+  `marketing` (`lib/foulad/office.ts`, `specialistForCapability`). Zain on margins. All logic here uses **keys**:
+  campaign work is key `marketing`. Names are display only.
 - **C2 Margins.** Sedra stores no cost prices, so `finance` (Zain) can enforce only a merchant-set maximum
   discount, and says "margin unknown". This is Q6.
 - **C3 Office feed.** Apple wants recommendations in the office feed, but `office.*` is flag-gated
@@ -362,8 +363,8 @@ No ADR: no constitution rule changes (sedra-architecture: ADRs are for constitut
 
 ## 7. Open questions for the owner
 
-1. **Default names (C1).** Keep Maryam = Marketing and Noor = Support, or change the defaults? Customised names
-   are kept either way.
+1. **Default names (C1).** Decided 2026-12-02: Noor = Marketing, Maryam = Customer Support (permanent defaults).
+   Customised names are kept.
 2. **Demo business.** May lanes create a draft and a campaign on **Foulad Store** for the 12 Dec demo (scheduling
    by Foulad's own approval; no publishing)? Otherwise we use `qa-shop`. Also: turn on `SEDRA_CAMPAIGNS` in
    production from 10 Dec (no AI cost)?

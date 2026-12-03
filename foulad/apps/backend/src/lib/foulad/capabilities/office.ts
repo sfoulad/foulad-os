@@ -206,7 +206,7 @@ defineCapability({
       // Names and looks from the shared specialist identity (PR #48), the single source wherever a name is shown.
       const id = identityOf(ctx.tenantId!, SPECIALIST_DEFAULTS.find((d) => d.key === sp.key)!, settings?.office ?? null)
       return {
-        key: sp.key, specialist_id: id.specialist_id, role: sp.role, name: id.display_name, default_name: sp.name, names: { en: id.name.en, ar: id.name.ar }, palette: id.palette,
+        key: sp.key, specialist_id: id.specialist_id, role: sp.role, name: id.display_name, default_name: sp.name, names: { en: id.name.en, ar: id.name.ar }, palette: id.palette, availability: id.availability,
         // Specialist-level connection (empty desk when false), separate from an assignment's `disconnected` state.
         assistant: { connected: ai.native.available || externalConnected, sedra_ai: ai.native.available, external: externalConnected },
         attention_kinds: sp.attention_kinds, notification_types: sp.notification_types,
