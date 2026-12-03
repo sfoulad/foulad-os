@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (website.status: report the published theme)
+
+- Core, `website.status` (owner-reported: the selected theme looked live while customers still saw the previous one): `theme_id` is the draft's selected theme, which goes live only when the draft is published. Additive: `draft_theme_id` (same value), `published_theme_id` (the theme of the live published version, which is what customers see) and `theme_change_unpublished` (true when they differ). A theme switch now also counts as an unpublished change in `draft_has_unpublished_changes`. The storefront renderer is unchanged: it already renders the published version's theme.
+
 ## Unreleased (storefront: VAT shown, said and charged consistently)
 
 - Storefront (owner report 2026-12-03: a Foulad Store checkout showed VAT BHD 0.180 next to "No VAT is charged"): a cart that carries VAT for a business Core reports as not VAT registered and not charging VAT (not a marketplace) has tax lines from before its current VAT status. The cart and checkout pages now have Core recalculate them (`POST /store/carts/:id/taxes`, which also updates the payment amount) before showing the totals, and placing the order recalculates first and returns the shopper to review the new total ("You have not been charged"). "No VAT is charged" is never shown next to a VAT line. No Core change.
