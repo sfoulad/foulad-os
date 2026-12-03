@@ -79,16 +79,17 @@ export async function auditLiveSession(c: C, tenantId: string, d: { gateway: str
 }
 
 /**
- * The provider catalog for a caller. The business comes from the route (`/businesses/:tenant/payment-providers`) or the
- * optional `?tenant=` override, and only when the caller is a member of it; otherwise (and for platform admins who are
- * not members) `live` is not listed.
+ * The provider catalog for a caller. With a business (route, or the optional `?tenant=` override) `live` is listed only
+ * when the caller is a member of it and it is allowlisted. With no business (the app's tenant-less call) `live` is listed
+ * when the platform switch is on and the caller is a member of at least one allowlisted tenant. A UI hint only:
+ * createAccount, enable and live sessions still enforce the allowlist for the actual business.
  */
-export async function providersFor(c: C, actor: { memberships?: Record<string, unknown> }, ref: unknown, catalog: any[]) {
-  let t: any = null
+export async function providersFor(c: C, actor: { memberships?: Record<string, unknown> }, ref: unknown, catalog: any[], env: Record<string, string | undefined> = process.env) {
   if (typeof ref === "string" && ref) {
     const { resolveTenant } = await import("./pipeline")
     const found = await resolveTenant(c, ref)
-    if (found && actor.memberships?.[found.id]) t = found
+    return withLiveModes(catalog, found && actor.memberships?.[found.id] ? found : null, env)
   }
-  return withLiveModes(catalog, t)
+  const member = Object.keys(actor.memberships ?? {}).some((id) => liveBusinessAllowed({ id }, env))
+  return withLiveModes(catalog, member ? { id: "member" } : null, { ...env, SEDRA_LIVE_PAYMENTS_BUSINESSES: "member", SEDRA_LIVE_PAYMENTS_ENABLED: env.SEDRA_LIVE_PAYMENTS_ENABLED })
 }

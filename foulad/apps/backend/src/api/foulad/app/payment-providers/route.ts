@@ -4,8 +4,8 @@ import { providersFor } from "../../../../lib/foulad/live-payments"
 
 /**
  * GET /sedra/app/payment-providers — gateways a business can connect, with form metadata (any signed-in user).
- * This route has no business in its path. Optional `?tenant=` (id or handle) names one, and only a member of it counts.
- * Prefer GET /sedra/app/businesses/:tenant/payment-providers. "live" is listed in `modes` only for a business on the
- * live allowlist (D18); with no business, or for any other, `modes` has no "live" (Connect stays off).
+ * No business in the path. Without `?tenant=`, "live" is listed in `modes` when SEDRA_LIVE_PAYMENTS_ENABLED is on and the caller
+ * is a member of at least one allowlisted business (D18; a UI hint, createAccount and enable still check the actual business).
+ * With `?tenant=` (members only) or GET /sedra/app/businesses/:tenant/payment-providers it is that business alone.
  */
 export const GET = appRoute({}, async (req, _b, ctx) => ({ providers: await providersFor(req.scope, ctx!.actor, (req.query as any)?.tenant, catalog()) }))

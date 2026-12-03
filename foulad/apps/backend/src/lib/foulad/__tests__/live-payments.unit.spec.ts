@@ -145,11 +145,30 @@ describe("providersFor (route business or ?tenant= override, members only)", () 
     expect(await liveCount({ memberships: { t_store: "owner" } }, "foulad-store")).toBeGreaterThan(0) // handle resolves the business; the allowlist still holds its id
     expect(await liveCount({ memberships: { t_other: "owner" } }, "t_other")).toBe(0)
   })
-  it("a non-member, no business, or an unknown business never gets live", async () => {
+  it("a non-member of the business, or an unknown business, never gets live", async () => {
     on()
     expect(await liveCount({ memberships: { t_other: "owner" } }, "t_store")).toBe(0)
-    expect(await liveCount({ memberships: {} }, undefined)).toBe(0)
     expect(await liveCount({ memberships: { t_store: "owner" } }, "t_missing")).toBe(0)
+  })
+  it("tenant-less call: a member of at least one allowlisted business sees live", async () => {
+    on()
+    expect(await liveCount({ memberships: { t_other: "owner", t_store: "viewer" } }, undefined)).toBeGreaterThan(0)
+  })
+  it("tenant-less call: a non-member of any allowlisted business does not see live", async () => {
+    on()
+    expect(await liveCount({ memberships: { t_other: "owner" } }, undefined)).toBe(0)
+    expect(await liveCount({ memberships: {} }, undefined)).toBe(0)
+  })
+  it("tenant-less call: the flag off hides live even for a member of an allowlisted business", async () => {
+    process.env.SEDRA_LIVE_PAYMENTS_BUSINESSES = "t_store"
+    expect(await liveCount({ memberships: { t_store: "owner" } }, undefined)).toBe(0)
+  })
+  it("the hint does not authorize: a member of both still cannot connect or enable live for the non-allowlisted business", async () => {
+    on()
+    const actor = { memberships: { t_store: "owner", t_other: "owner" } }
+    expect(await liveCount(actor, undefined)).toBeGreaterThan(0)
+    const body = { provider: "tap", mode: "live" as const, config: {} }
+    expect(await reason(createAccount(container(), "t_other", "u", body))).toBe("live_payments_not_authorized")
   })
 })
 
