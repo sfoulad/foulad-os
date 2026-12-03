@@ -1,5 +1,5 @@
 jest.mock("../scope", () => ({ TenantScope: { tenantOfSalesChannel: jest.fn(async (_c: any, sc: string) => (sc === "sc_a" ? "ten_a" : null)) }, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
-import { CORE_CHECK_REFRESH_MS, ControlChange, controlView, ensureBuildGate, refreshCoreChecks, runBuildGate, setControl } from "../native-ai/admin"
+import { CORE_CHECK_REFRESH_MS, ControlChange, controlView, ensureBuildGate, refreshCoreChecks, runBuildGate, runOfficeIntegrationChecks, setControl } from "../native-ai/admin"
 import { GATE_TRANSIENT_FAILURES, appleConfirmed, appleMinBuild, officeActivated } from "../native-ai/control"
 import { costOf, estimateTokens } from "../native-ai/pricing"
 import { HAIKU, OPUS, SONNET, toClaudeRequest, userIdFor } from "../native-ai/providers/claude"
@@ -20,16 +20,31 @@ afterEach(() => { process.env = { ...saved } })
 type Rows = any[]
 const harness = (seed: Rows = [], o: { pg?: any } = {}) => {
   const rows: Rows = [...seed]
+  const hooks: { afterRead?: () => void } = {}
+  const writes: Array<{ sql: string; b: any[] }> = []
   const mod = {
-    listAiExecutionControls: async (f: any) => rows.filter((r) => !f?.key || r.key === f.key),
+    listAiExecutionControls: async (f: any) => { const out = structuredClone(rows.filter((r) => !f?.key || r.key === f.key)); if (f?.key === "global" && hooks.afterRead) { const h = hooks.afterRead; hooks.afterRead = undefined; h() } return out },
     createAiExecutionControls: async (d: any) => { const r = { id: `r${rows.length}`, ...d }; rows.push(r); return r },
     updateAiExecutionControls: async (d: any) => Object.assign(rows.find((r) => r.id === d.id), d),
   }
   const tenants = { listTenants: async (f: any) => [{ id: "ten_a", handle: "foulad-store", status: "active" }, { id: "ten_b", handle: "midad", status: "active" }].filter((t) => !f?.handle || t.handle === f.handle), retrieveTenant: async (id: string) => ({ id, handle: "x", status: "active" }) }
-  const pg = o.pg ?? { raw: async (sql: string) => ({ rows: /information_schema/.test(sql) ? Array.from({ length: 10 }, () => ({})) : [{ n: 12 }] }) }
+  const base = o.pg ?? { raw: async (sql: string) => ({ rows: /information_schema/.test(sql) ? Array.from({ length: 10 }, () => ({})) : [{ n: 12 }] }) }
+  // The automatic re-check's one targeted statement (jsonb_set on this business's core_checks, only while the record exists),
+  // applied to the in-memory row the way Postgres would; every other statement goes to the base fake.
+  const pg = {
+    raw: async (sql: string, b: any[] = []) => {
+      if (!/^update "foulad_ai_execution_control"/.test(sql)) return base.raw(sql, b)
+      writes.push({ sql, b })
+      const g = rows.find((r) => r.key === "global")
+      const tenant = b[0]
+      if (!g?.office_activations || !(tenant in g.office_activations)) return { rows: [], rowCount: 0 }
+      g.office_activations = { ...g.office_activations, [tenant]: { ...g.office_activations[tenant], core_checks: JSON.parse(b[1]), ...(b.length === 5 ? { deployed_sha: b[3] } : {}) } }
+      return { rows: [], rowCount: 1 }
+    },
+  }
   const memory = { listBusinessAssignments: async () => [], listBusinessActivities: async () => [] }
   const c = { resolve: (k: string) => (k === AI_EXECUTION_MODULE ? mod : k === TENANT_MODULE ? tenants : k === "__pg_connection__" ? pg : k === "foulad_business_memory" ? memory : undefined) }
-  return { rows, c }
+  return { rows, c, hooks, writes }
 }
 const global = (o: any = {}) => ({ id: "g", key: "global", version: 1, enabled: false, allowed_tenants: [], tenant_ceiling_usd_e4: 30_000, run_ceiling_usd_e4: 5_000, platform_ceiling_usd_e4: 100_000, approval_threshold_usd_e4: 2_500, ...o })
 const gateRow = (sha = SHA) => ({ id: "gate", key: "office_build_gate", office_activations: { gate: { sha, passed: true, checked_at: "2026-12-03T08:00:00Z" } } })
@@ -186,7 +201,7 @@ describe("N4: widening spend is owner-only, narrowing is for any platform admin"
     expect(v).toMatchObject({ enabled: false, allowed_tenants: [], tenant_ceiling_usd_e4: 10_000, run_ceiling_usd_e4: 1_000, platform_ceiling_usd_e4: 50_000, period_credit_usd_e4: 80_000 })
     // Resume and unchanged values are not a widening.
     const { c: c2 } = harness([global({ enabled: true, suspended_at: "2026-12-01T00:00:00Z" })])
-    await expect(setControl(c2, "user_admin", { if_version: 1, resume: true, enabled: true, tenant_ceiling_usd_e4: 30_000 })).resolves.toBeTruthy()
+    await expect(setControl(c2, OWNER, { if_version: 1, resume: true, enabled: true, tenant_ceiling_usd_e4: 30_000 })).resolves.toBeTruthy()
   })
 
   it("a null platform ceiling is the default, not an unlimited one: it counts as raising only above the current value", async () => {
@@ -215,5 +230,86 @@ describe("N5: the user id sent to Claude is a keyed hash, not the business id", 
     expect(bare).toMatch(/^t_[0-9a-f]{32}$/)
     expect(bare).not.toBe(withKey.metadata.user_id)
     expect(bare).not.toContain("ten_01HZX")
+  })
+})
+
+describe("D1: lowering a model price and resuming after a suspension are owner-only", () => {
+  const P = { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 }
+  const seed = () => harness([global({ model_prices: { [SONNET]: P }, suspended_at: "2026-12-01T00:00:00Z", suspended_reason: "credit_safety_margin" })])
+
+  it("refuses an admin who lowers any price (each component, or dropping an override back to a lower default) or resumes, with fields", async () => {
+    for (const lower of [{ input: 1.9 }, { output: 9 }, { cache_read: 0.05 }, { cache_write: 2 }]) {
+      await expect(setControl(seed().c, "user_admin", { if_version: 1, model_prices: { [SONNET]: { ...P, ...lower } } })).rejects.toMatchObject({ details: { reason: "owner_only", fields: ["model_prices"] } })
+    }
+    // A new model priced below its default, and an override above the default being dropped, are lowering too.
+    await expect(setControl(harness([global()]).c, "user_admin", { if_version: 1, model_prices: { [SONNET]: { ...P, input: 1 } } })).rejects.toMatchObject({ details: { reason: "owner_only" } })
+    await expect(setControl(harness([global({ model_prices: { [SONNET]: { ...P, input: 3 } } })]).c, "user_admin", { if_version: 1, model_prices: {} })).rejects.toMatchObject({ details: { reason: "owner_only", fields: ["model_prices"] } })
+    await expect(setControl(seed().c, "user_admin", { if_version: 1, resume: true })).rejects.toMatchObject({ details: { reason: "owner_only", fields: ["resume"] } })
+  })
+
+  it("lets the owner do both, and any admin raise a price or leave prices as they are", async () => {
+    const o: any = await setControl(seed().c, OWNER, { if_version: 1, resume: true, model_prices: { [SONNET]: { ...P, input: 1 } } })
+    expect(o).toMatchObject({ suspended_at: null, model_prices: { [SONNET]: { input: 1 } } })
+    await expect(setControl(seed().c, "user_admin", { if_version: 1, model_prices: { [SONNET]: { ...P, input: 2.5, output: 12 } } })).resolves.toBeTruthy()
+    await expect(setControl(seed().c, "user_admin", { if_version: 1, model_prices: { [SONNET]: P } })).resolves.toBeTruthy() // unchanged
+  })
+})
+
+describe("D2: the automatic re-check never overwrites an approval or deactivation saved after it read", () => {
+  const approved = { deployed_sha: SHA, core_checks: { passed_at: "2026-12-01T00:00:00Z" }, apple_confirmed_at: "x", owner_approved_by: OWNER, owner_approved_at: "2026-12-02T00:00:00Z" }
+  const old = new Date(Date.now() - 2 * CORE_CHECK_REFRESH_MS).toISOString()
+
+  it("a deactivation saved between the re-check's read and its write stays deactivated (the record is not recreated)", async () => {
+    const h = harness([global({ office_activations: { ten_a: { ...approved, core_checks: { passed_at: old } }, ten_b: { ...approved, core_checks: { passed_at: old } } } }), gateRow()])
+    h.hooks.afterRead = () => { const g = h.rows.find((r) => r.key === "global"); const { ten_a: _gone, ...rest } = g.office_activations; g.office_activations = rest } // an admin deactivates ten_a
+    await refreshCoreChecks(h.c, { env: ENV })
+    const oa = h.rows.find((r) => r.key === "global").office_activations
+    expect(oa.ten_a).toBeUndefined()
+    expect(oa.ten_b).toMatchObject({ owner_approved_by: OWNER, core_checks: { passed: true } }) // the other business is re-checked normally
+  })
+
+  it("an owner approval saved after the read is kept: only core_checks (and deployed_sha) are written", async () => {
+    const h = harness([global({ office_activations: { ten_a: { core_checks: { passed_at: old } } } }), gateRow()])
+    h.hooks.afterRead = () => { const g = h.rows.find((r) => r.key === "global"); g.office_activations.ten_a = { ...g.office_activations.ten_a, owner_approved_by: OWNER, owner_approved_at: "2026-12-03T09:00:00Z" } }
+    await runOfficeIntegrationChecks(h.c, "system", "ten_a", SHA, { system: true, env: ENV })
+    expect(h.rows.find((r) => r.key === "global").office_activations.ten_a).toMatchObject({ owner_approved_by: OWNER, owner_approved_at: "2026-12-03T09:00:00Z", core_checks: { passed: true }, deployed_sha: SHA })
+  })
+
+  it("issues one targeted statement guarded by the record's existence, never a whole-object update", async () => {
+    const upd = jest.fn()
+    const h = harness([global({ office_activations: { ten_a: { core_checks: { passed_at: old } } } }), gateRow()])
+    const mod: any = h.c.resolve(AI_EXECUTION_MODULE)
+    const orig = mod.updateAiExecutionControls
+    mod.updateAiExecutionControls = async (d: any) => { upd(d); return orig(d) }
+    await runOfficeIntegrationChecks(h.c, "system", "ten_a", SHA, { system: true, env: ENV })
+    expect(upd).not.toHaveBeenCalled()
+    expect(h.writes).toHaveLength(1)
+    const w = h.writes[0]
+    expect(w.sql).toMatch(/jsonb_set\(/)
+    expect(w.sql).toMatch(/jsonb_exists\(office_activations, \?::text\)/)
+  })
+})
+
+describe("D3: the owner's approval re-runs the Core checks when the latest automatic re-check failed", () => {
+  it("re-checks despite an old passed_at, and refuses when it still fails", async () => {
+    const failed = { core_checks: { passed_at: "2026-12-01T00:00:00Z", passed: false, last_checked_at: "2026-12-03T07:00:00Z" } }
+    const bad = { raw: async (sql: string) => ({ rows: /information_schema/.test(sql) ? [] : [{ n: 0 }] }) }
+    const h = harness([global({ office_activations: { ten_a: failed } }), gateRow()], { pg: bad })
+    await setControl(h.c, "user_admin", { if_version: 1, apple_confirmed_build: "11" })
+    await expect(setControl(h.c, OWNER, { if_version: 2, activation: { tenant_id: "ten_a", owner_approve: true } })).rejects.toMatchObject({ details: { reason: "core_checks_failed" } })
+    // Healthy again: the approval re-runs the checks, which pass and clear the failure, and activates.
+    const ok = harness([global({ office_activations: { ten_a: failed } }), gateRow()])
+    await setControl(ok.c, "user_admin", { if_version: 1, apple_confirmed_build: "11" })
+    const v: any = await setControl(ok.c, OWNER, { if_version: 2, activation: { tenant_id: "ten_a", owner_approve: true } })
+    expect(v.office_activations.ten_a).toMatchObject({ active: true, core_checks: { passed: true } })
+  })
+
+  it("does not re-run when the last check passed (or none was automatic)", async () => {
+    const calls: string[] = []
+    const h = harness([global({ office_activations: { ten_a: { core_checks: { passed_at: "2026-12-01T00:00:00Z", passed: true } } } }), gateRow()], { pg: { raw: async (sql: string) => { calls.push(sql); return { rows: [] } } } })
+    await setControl(h.c, "user_admin", { if_version: 1, apple_confirmed_build: "11" })
+    const v: any = await setControl(h.c, OWNER, { if_version: 2, activation: { tenant_id: "ten_a", owner_approve: true } })
+    expect(v.office_activations.ten_a.active).toBe(true)
+    expect(calls).toEqual([]) // no check ran
   })
 })
