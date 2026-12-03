@@ -89,6 +89,27 @@ medusaIntegrationTestRunner({
         expect(legacy.data.sender.key).toBe("general")
       })
 
+      it("summary accepts tenant_id and scopes to that business, for the caller's own items only", async () => {
+        const sum = async (token: string, q: string) => (await api.get(`/sedra/app/notifications/summary${q}`, H(token))).data
+        const a1 = await sum(ctx.tA, `?group_by=specialist&tenant_id=${ctx.t.id}`)
+        expect(a1.totals).toEqual({ unread: 2, requires_action: 1 })
+        expect(a1.groups).toEqual(expect.arrayContaining([{ key: "finance", unread: 1, requires_action: 1 }, { key: "sales", unread: 1, requires_action: 0 }]))
+        const a2 = await sum(ctx.tA, `?group_by=tenant&tenant_id=${ctx.t2.id}`)
+        expect(a2.groups).toEqual([{ key: ctx.t2.id, tenant_id: ctx.t2.id, unread: 1, requires_action: 0 }])
+        expect((await sum(ctx.tA, "?tenant_id=account")).totals).toEqual({ unread: 1, requires_action: 0 })
+        // Cross-tenant: B is not a member of t2 and has no items there; A's items of t2 never count for B.
+        expect((await sum(ctx.tB, `?tenant_id=${ctx.t2.id}`)).totals).toEqual({ unread: 0, requires_action: 0 })
+        // B in their own business counts only their own items (3), not A's.
+        expect((await sum(ctx.tB, `?tenant_id=${ctx.t.id}`)).totals).toEqual({ unread: 3, requires_action: 1 })
+        // Unknown tenant: empty totals, the same as the list's empty page.
+        const unk = await sum(ctx.tA, "?tenant_id=ten_does_not_exist")
+        expect(unk).toEqual({ group_by: "specialist", groups: [], totals: { unread: 0, requires_action: 0 } })
+        expect((await inbox(ctx.tA, "?tenant_id=ten_does_not_exist")).notifications).toEqual([])
+        // Without tenant_id nothing changes.
+        expect((await sum(ctx.tA, "")).totals).toEqual({ unread: 4, requires_action: 1 })
+        expect((await api.get("/foulad/app/notifications/summary?tenant_id=" + ctx.t.id, H(ctx.tA))).data.totals).toEqual({ unread: 2, requires_action: 1 })
+      })
+
       it("summary counts unread and requires_action per specialist and per tenant, for the caller only", async () => {
         const s = (await api.get("/sedra/app/notifications/summary?group_by=specialist", H(ctx.tA))).data
         expect(s.group_by).toBe("specialist")

@@ -7,6 +7,9 @@ import { sendError } from "./http"
 import { currencyDecimals } from "./money-precision"
 import { customerAuthV2ForCart, customerAuthV2Mode } from "./customer-auth-v2"
 import { cartOfPaymentCollection } from "./onboarding/commercial-gate"
+import { TenantScope } from "./scope"
+import { TENANT_MODULE } from "../../modules/tenant"
+import { DEFAULT_NUMERALS, numeralsOfTenant, withNumerals, type Numerals } from "./numerals"
 import { kvDel, kvGet, kvSet, withLock } from "./onboarding/kv"
 
 /**
@@ -100,10 +103,9 @@ export async function revalidateCart(c: any, cartId: string, parentStepIdempoten
 /* ---------------------------------------------------------------- wording (EN and AR) */
 
 const AR_CUR: Record<string, string> = { bhd: "د.ب.", sar: "ر.س", aed: "د.إ", kwd: "د.ك", qar: "ر.ق", omr: "ر.ع." }
-const arDigits = (s: string) => s.replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)])
-/** Same convention as the storefront's money(): Arabic-Indic digits with an ASCII "." decimal point. */
+/** Arabic money text: Western (ASCII) digits by default, Arabic-Indic only when the business's `numerals` is "arab"; always an ASCII "." decimal point. */
 export const moneyEn = (amount: string, cur: string) => `${String(cur).toUpperCase()} ${amount}`
-export const moneyAr = (amount: string, cur: string) => `${arDigits(amount)} ${AR_CUR[String(cur).toLowerCase()] ?? String(cur).toUpperCase()}`
+export const moneyAr = (amount: string, cur: string, numerals: Numerals = DEFAULT_NUMERALS) => `${withNumerals(amount, numerals)} ${AR_CUR[String(cur).toLowerCase()] ?? String(cur).toUpperCase()}`
 
 export type Change = { kind: "price" | "discount" | "tax" | "delivery" | "stock" | "items"; before: string | null; after: string | null; message: { en: string; ar: string } }
 const LABEL: Record<Change["kind"], { en: string; ar: string }> = {
@@ -111,11 +113,23 @@ const LABEL: Record<Change["kind"], { en: string; ar: string }> = {
   delivery: { en: "the delivery fee", ar: "رسوم التوصيل" }, stock: { en: "stock", ar: "المخزون" }, items: { en: "the items in your cart", ar: "المنتجات في سلتك" },
 }
 
+/** The business's digit system for a cart (its sales channel's business); Western when it cannot be resolved. */
+export async function numeralsOfCart(c: any, cartId: string): Promise<Numerals> {
+  try {
+    const { data } = await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "cart", fields: ["id", "sales_channel_id"], filters: { id: cartId } })
+    const sc = (data as any[])[0]?.sales_channel_id
+    const tenantId = sc ? await TenantScope.tenantOfSalesChannel(c, sc) : null
+    return tenantId ? numeralsOfTenant(await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)) : DEFAULT_NUMERALS
+  } catch {
+    return DEFAULT_NUMERALS
+  }
+}
+
 /** What differs between the snapshot the shopper confirmed and the one Core computes now. */
-export function changesBetween(before: Snapshot, after: Snapshot): Change[] {
+export function changesBetween(before: Snapshot, after: Snapshot, numerals: Numerals = DEFAULT_NUMERALS): Change[] {
   const cur = after.currency_code
   const out: Change[] = []
-  const add = (kind: Change["kind"], b: string | null, a: string | null) => out.push({ kind, before: b, after: a, message: { en: `${LABEL[kind].en[0].toUpperCase()}${LABEL[kind].en.slice(1)} changed${b != null && a != null ? `: ${moneyEn(b, cur)} to ${moneyEn(a, cur)}` : ""}.`, ar: `تغيّرت ${LABEL[kind].ar}${b != null && a != null ? `: من ${moneyAr(b, cur)} إلى ${moneyAr(a, cur)}` : ""}.` } })
+  const add = (kind: Change["kind"], b: string | null, a: string | null) => out.push({ kind, before: b, after: a, message: { en: `${LABEL[kind].en[0].toUpperCase()}${LABEL[kind].en.slice(1)} changed${b != null && a != null ? `: ${moneyEn(b, cur)} to ${moneyEn(a, cur)}` : ""}.`, ar: `تغيّرت ${LABEL[kind].ar}${b != null && a != null ? `: من ${moneyAr(b, cur, numerals)} إلى ${moneyAr(a, cur, numerals)}` : ""}.` } })
   const sig = (s: Snapshot) => JSON.stringify(s.lines.map((l) => [l.id, l.variant_id, l.quantity]))
   if (sig(before) !== sig(after)) add("items", null, null)
   else if (JSON.stringify(before.lines.map((l) => l.unit_price)) !== JSON.stringify(after.lines.map((l) => l.unit_price))) add("price", before.subtotal, after.subtotal)
@@ -127,14 +141,14 @@ export function changesBetween(before: Snapshot, after: Snapshot): Change[] {
 }
 
 /** The text the shopper sees when the confirmed total no longer holds (nothing was charged, nothing was ordered). */
-export function totalChangedMessage(before: Snapshot, after: Snapshot, changes: Change[]) {
+export function totalChangedMessage(before: Snapshot, after: Snapshot, changes: Change[], numerals: Numerals = DEFAULT_NUMERALS) {
   const cur = after.currency_code
   const what = changes.filter((c) => c.kind !== "stock")
   const en = before.total !== after.total
     ? `Your order total changed from ${moneyEn(before.total, cur)} to ${moneyEn(after.total, cur)}${what.length ? ` (${what.map((c) => LABEL[c.kind].en).join(", ")})` : ""}. Please review it and confirm again. You have not been charged.`
     : `Something in your order changed${what.length ? ` (${what.map((c) => LABEL[c.kind].en).join(", ")})` : ""}. Please review it and confirm again. You have not been charged.`
   const ar = before.total !== after.total
-    ? `تغيّر إجمالي طلبك من ${moneyAr(before.total, cur)} إلى ${moneyAr(after.total, cur)}${what.length ? ` (${what.map((c) => LABEL[c.kind].ar).join("، ")})` : ""}. يُرجى مراجعته والتأكيد مرة أخرى. لم يتم خصم أي مبلغ منك.`
+    ? `تغيّر إجمالي طلبك من ${moneyAr(before.total, cur, numerals)} إلى ${moneyAr(after.total, cur, numerals)}${what.length ? ` (${what.map((c) => LABEL[c.kind].ar).join("، ")})` : ""}. يُرجى مراجعته والتأكيد مرة أخرى. لم يتم خصم أي مبلغ منك.`
     : `تغيّر شيء في طلبك${what.length ? ` (${what.map((c) => LABEL[c.kind].ar).join("، ")})` : ""}. يُرجى مراجعته والتأكيد مرة أخرى. لم يتم خصم أي مبلغ منك.`
   return { en, ar }
 }
@@ -175,11 +189,12 @@ export async function verifyConfirmation(c: any, cartId: string, customerId: str
   }
   const now = await revalidateCart(c, cartId)
   if (now.unavailable.length) {
-    throw conflict("stock_changed", { en: "Some items are no longer available in the quantity you chose. Please update your cart. You have not been charged.", ar: "بعض المنتجات لم تعد متوفرة بالكمية التي اخترتها. يُرجى تحديث سلتك. لم يتم خصم أي مبلغ منك." }, { changes: changesBetween(stored.snapshot, now), ...(await fresh()) })
+    throw conflict("stock_changed", { en: "Some items are no longer available in the quantity you chose. Please update your cart. You have not been charged.", ar: "بعض المنتجات لم تعد متوفرة بالكمية التي اخترتها. يُرجى تحديث سلتك. لم يتم خصم أي مبلغ منك." }, { changes: changesBetween(stored.snapshot, now, await numeralsOfCart(c, cartId)), ...(await fresh()) })
   }
   if (fingerprintOf(now) !== stored.fingerprint) {
-    const changes = changesBetween(stored.snapshot, now)
-    const message = totalChangedMessage(stored.snapshot, now, changes)
+    const numerals = await numeralsOfCart(c, cartId)
+    const changes = changesBetween(stored.snapshot, now, numerals)
+    const message = totalChangedMessage(stored.snapshot, now, changes, numerals)
     throw conflict("total_changed", message, { previous_total: stored.snapshot.total, new_total: now.total, currency_code: now.currency_code, changes, ...(await fresh()) })
   }
   // The money taken must equal the total the shopper confirmed, for cash on delivery and every online method alike.

@@ -430,10 +430,11 @@ describe("token refresh keeps the sign-in time and a phone session's window", ()
     expect(next).not.toHaveBeenCalled()
     expect(jwt.decode(res.body.token)).toMatchObject({ auth_time: 1000, sf_since: 1000, sedra_amr: "phone" })
   })
-  it("refuses a token whose auth identity is gone; leaves stock tokens (no auth_time) to Medusa", async () => {
+  it("refuses a token whose auth identity is gone, stock tokens (no auth_time) included (B1: every customer token is checked before Medusa's refresh)", async () => {
     const w = world()
     ;(w.container as any).resolve = ((orig: any) => (k: string) => (k === Modules.AUTH ? { ...orig(k), listAuthIdentities: async () => [] } : orig(k)))(w.container.resolve)
     expect((await run(w, `Bearer ${jwt.sign({ actor_id: "cus_me", actor_type: "customer", auth_identity_id: "gone", auth_time: 5 }, "s".repeat(32))}`)).res.statusCode).toBe(401)
-    expect((await run(w, `Bearer ${jwt.sign({ actor_id: "cus_me", actor_type: "customer", auth_identity_id: "x" }, "s".repeat(32))}`)).next).toHaveBeenCalled()
+    expect((await run(w, `Bearer ${jwt.sign({ actor_id: "cus_me", actor_type: "customer", auth_identity_id: "x" }, "s".repeat(32))}`)).res.statusCode).toBe(401)
+    expect((await run(w, `Bearer ${jwt.sign({ actor_id: "cus_me", actor_type: "user" }, "s".repeat(32))}`)).next).toHaveBeenCalled() // non-customer tokens still go to Medusa
   })
 })

@@ -485,13 +485,27 @@ export function customerSfSince(authorization?: string): number | null {
 export const TOKENS_VALID_AFTER = "sedra_tokens_valid_after"
 
 /**
- * Customer tokens are stateless JWTs. A support recovery revokes a shopper's tokens by setting
- * `app_metadata.sedra_tokens_valid_after` (seconds) on the shopper's auth identities (server-only; never in customer
- * metadata, which stock store routes let the shopper write) and by deleting the auth identities of removed methods.
- * A token whose auth identity is gone is refused. Once a marker is set, only a token from a sign-in AFTER it
- * (`auth_time`, which Sedra's own tokens carry and a refresh keeps unchanged) is accepted: refreshed tokens are refused.
- * Checked by every Sedra customer route, the store handoff, and the stock /store/customers/me routes (bearer tokens).
+ * Customer tokens are stateless JWTs, so revocation is a server-side "valid after" marker. It is written in two cases:
+ * - a support recovery (account-recovery.ts), and
+ * - the shopper's own sign-out (revokeCustomerSessions below, POST /sedra/customer/account/sessions/revoke).
+ * The marker is `app_metadata.sedra_tokens_valid_after` (seconds) on the shopper's auth identities (server-only; never in customer
+ * metadata, which stock store routes let the shopper write). A token whose auth identity is gone is refused. Once a marker is set,
+ * only a token from a sign-in AFTER it is accepted: its sign-in time is `auth_time` (Sedra's own tokens carry it and a refresh or the
+ * store handoff keep it unchanged, so a refreshed or handed-off copy is refused too), else `iat`; a token with neither is refused.
+ * Checked centrally by the customer token guard (store-customer-metadata-guard.ts: every /store/* and /sedra|foulad/customer/* request
+ * that carries a customer bearer token), by the customer route wrapper, the store handoff and token refresh.
  */
+export function tokenSignedInAfterMarker(appMetadata: any, claims: any): boolean {
+  const after = Number(appMetadata?.[TOKENS_VALID_AFTER] ?? 0)
+  if (!after) return true
+  const at = typeof claims?.auth_time === "number" ? claims.auth_time : typeof claims?.iat === "number" ? claims.iat : null
+  return at !== null && at > after
+}
+
+const sessionRevoked = () => new FouladError("unauthenticated", "Please sign in again", { reason: "session_revoked" }, {
+  en: "You have been signed out. Please sign in again.", ar: "تم تسجيل خروجك. يرجى تسجيل الدخول مرة أخرى.",
+})
+
 export async function assertCustomerTokenCurrent(c: C, _customerId: string, authorization?: string) {
   const claims: any = jwt.decode(String(authorization ?? "").replace(/^Bearer\s+/i, "")) ?? {}
   const authIdentityId = typeof claims.auth_identity_id === "string" ? claims.auth_identity_id : null
@@ -500,10 +514,28 @@ export async function assertCustomerTokenCurrent(c: C, _customerId: string, auth
   try { auth = c.resolve(Modules.AUTH) } catch { return }
   if (!auth?.listAuthIdentities) return
   const [ai] = await auth.listAuthIdentities({ id: authIdentityId }, { take: 1 })
-  const revoked = () => new FouladError("unauthenticated", "Please sign in again", { reason: "session_revoked" })
-  if (!ai) throw revoked()
-  const after = Number(ai.app_metadata?.[TOKENS_VALID_AFTER] ?? 0)
-  if (after && !(typeof claims.auth_time === "number" && claims.auth_time > after)) throw revoked()
+  if (!ai || !tokenSignedInAfterMarker(ai.app_metadata, claims)) throw sessionRevoked()
+}
+
+/** The same check for a handoff code: it carries the original sign-in time (`authTime`), not a token. */
+export function assertHandoffCurrent(appMetadata: any, authTime: number | null) {
+  if (!tokenSignedInAfterMarker(appMetadata, { auth_time: authTime ?? undefined })) throw sessionRevoked()
+}
+
+/**
+ * Sign-out: every token this customer holds on any device, store or domain stops working (copied tokens included), because the marker
+ * is set on all of the customer's auth identities and each request is checked against it. The marker never moves backwards. Seconds
+ * resolution: a sign-in in the same second as the sign-out counts as before it (the shopper signs in again). Audited (no personal data).
+ */
+export async function revokeCustomerSessions(c: C, customerId: string, now = Math.floor(Date.now() / 1000)) {
+  const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  // One atomic statement: jsonb_set touches only this key (no lost concurrent app_metadata writes) and greatest() makes "never moves backwards" atomic.
+  const { rows } = await pg.raw(
+    `update auth_identity set app_metadata = jsonb_set(coalesce(app_metadata, '{}'::jsonb), '{${TOKENS_VALID_AFTER}}', to_jsonb(greatest(coalesce((app_metadata->>'${TOKENS_VALID_AFTER}')::bigint, 0), ?::bigint))), updated_at = now()
+      where deleted_at is null and app_metadata->>'customer_id' = ? returning id`, [now, customerId])
+  const n = (rows as any[]).length
+  await linkAudit(c, customerId, "customer.sessions.revoke", "success", "sign_out", { identities: n })
+  return { revoked: true, valid_after: now, identities: n }
 }
 
 /** A shopper adds a sign-in method only within 10 minutes of signing in (as the app's linkIdentity). */

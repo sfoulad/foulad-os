@@ -98,6 +98,30 @@ Grouped notifications (CORE-105, additive): every inbox item and push carries `t
 
 Archive (additive, Build 16): `POST /notifications/archive { ids?, all?, tenant_id?, specialist?, before?, include_action_required? }` -> `{ archived }` archives my own inbox items (soft delete; they leave the list, unread count and summary). Pending approvals are skipped unless `include_action_required: true`. Another person's ids match nothing.
 
+### Notifications list and summary: stable contract (verified against the code, 2026-12-02)
+
+Both are the caller's own items only, at `/sedra/app/notifications` and `/sedra/app/notifications/summary` (the `/foulad/app` paths are the same handlers). Test businesses' rows are hidden from non-QA callers.
+
+`GET /notifications?unread=1&requires_action=1&tenant_id=&specialist=&limit=&cursor=`, newest first. All parameters optional:
+
+| Parameter | Behaviour |
+| --- | --- |
+| `limit` | integer 1-100, default 30. A missing, non-numeric or 0 value gives 30; above 100 is capped at 100 (never an error). |
+| `cursor` | The previous page's `next_cursor`, opaque (a base64url time). A malformed cursor is 400 `invalid_input`. |
+| `specialist` | One of `manager`, `sales`, `finance`, `inventory`, `marketing`, `support`, or `general` (Sedra's own). Any other value is 400 `invalid_input`. |
+| `tenant_id` | A business id (`ten_...`), or `account` for account-level items. An unknown, foreign or hidden id is not an error: it matches none of your items and the page is empty. |
+| `unread=1`, `requires_action=1` | Unread only; unresolved action-required only. |
+
+Response `{ notifications[], unread_count, next_cursor }`. Stable: `notifications[].id, type, title, body, data, tenant_id (null = account), created_at, read_at, specialist (a key or null), severity, requires_action, action_resolved_at, target {kind, id}`, `next_cursor` (null on the last page) and `unread_count`. `origin` is present only on some rows (string or null) and `data` carries type-specific ids, so read only the keys you know. `unread_count` is the caller's total unread across all businesses and is NOT scoped by `tenant_id`, `specialist` or the other filters (it is 0 only when the requested `tenant_id` is a hidden test business).
+
+`GET /notifications/summary?group_by=specialist|tenant&tenant_id=`. `group_by` defaults to `specialist`; any other value is 400 `invalid_input`. Additive (Build 16): optional `tenant_id` (`ten_...`, or `account`) scopes the counts to that business for your own items, exactly as the list's `tenant_id` does; an unknown or foreign id gives empty totals, never an error and never another person's counts. Without `tenant_id` the response is unchanged. Response:
+
+```
+{ group_by, groups: [{ key, unread, requires_action }], totals: { unread, requires_action } }
+```
+
+Stable: `group_by`, `groups[].key` (a specialist key or `general` for `specialist`; a `ten_...` id or `account` for `tenant`), `groups[].unread`, `groups[].requires_action`, `totals.unread`, `totals.requires_action`. `groups[]` carries an additional `tenant_id` (id or null) when `group_by=tenant`. Groups with nothing unread and nothing open are omitted, sorted by `requires_action` then `unread` descending; `requires_action` counts unresolved items whether or not read. Treat unknown fields as additive.
+
 ## Super-admin routes
 
 Platform administration routes (`/sedra/app/admin/*`, super admins only) are documented in the private
