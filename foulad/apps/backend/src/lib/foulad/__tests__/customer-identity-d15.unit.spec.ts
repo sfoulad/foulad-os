@@ -114,6 +114,17 @@ describe("customer session: 30 days rolling, 90 days maximum", () => {
     expect(customerSessionTtl(t0 - SESSION_MAX_DAYS * day, t0)).toBe(0)
     expect(() => assertSessionRefreshable(t0 - 91 * day, t0)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "session_expired" }) }))
   })
+  it("auth_time equals iat even when a second boundary falls between two clock reads", () => {
+    process.env[FLAG] = "1"
+    const reads = [1_800_000_000_999, 1_800_000_001_000]
+    const spy = jest.spyOn(Date, "now").mockImplementation(() => reads.length > 1 ? reads.shift()! : reads[0])
+    try {
+      const { token } = mintCustomerToken(container(), "cus_1", "ai_1", "sedra_phone")
+      const claims: any = jwt.decode(token)
+      expect(claims.auth_time).toBe(claims.iat)
+      expect(claims.exp - claims.iat).toBe(30 * day)
+    } finally { spy.mockRestore() }
+  })
   it("a minted token lasts 30 days (flag on) and the refresh keeps auth_time and stops at 90 days", async () => {
     process.env[FLAG] = "1"
     const c = container()

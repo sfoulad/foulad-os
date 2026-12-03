@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (customer tokens: one clock reading)
+
+- Core: `mintCustomerToken` reads the clock once and uses it for `iat`, `auth_time` (on a fresh sign-in) and the session lifetime. Before, `auth_time` and `iat` came from two readings and differed by a second when a second boundary fell between them, which made the D15 unit test fail intermittently in CI. New regression test forces that boundary. No contract change.
+
 ## Unreleased (website.status: report the published theme)
 
 - Core, `website.status` (owner-reported: the selected theme looked live while customers still saw the previous one): `theme_id` is the draft's selected theme, which goes live only when the draft is published. Additive: `draft_theme_id` (same value), `published_theme_id` (the theme of the live published version, which is what customers see) and `theme_change_unpublished` (true when they differ). A theme switch now also counts as an unpublished change in `draft_has_unpublished_changes`. The storefront renderer is unchanged: it already renders the published version's theme.
