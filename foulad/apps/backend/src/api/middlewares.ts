@@ -18,7 +18,7 @@ import { customerTokenRefresh } from "../lib/foulad/customer-token-refresh"
 import { qaContextMiddleware } from "../lib/foulad/qa-context"
 import { markSessionEmail, phoneCartTransfer, phoneCheckoutEmailGuard } from "../lib/foulad/phone-checkout-email"
 import { phoneSessionCartRedaction, phoneSessionGuard, type PhoneGate } from "../lib/foulad/step-up"
-import { storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
+import { refuseCustomerCookieSession, storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
 import { storeOrderMetadataRedaction } from "../lib/foulad/store-order-redaction"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 import { checkoutRevalidationGuard, checkoutRevalidationSessionGuard } from "../lib/foulad/checkout-confirmation"
@@ -257,6 +257,8 @@ export default defineMiddlewares({
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
+    // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).
+    { matcher: "/auth/session", methods: ["POST"], middlewares: [refuseCustomerCookieSession] },
     ...PHONE_GATED.map(([matcher, methods, gate]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionGuard(gate)] })) as any[],
     ...PHONE_REDACTED.map(([matcher, methods]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionCartRedaction()] })) as any[],
     // Shopper phone SMS controls (ADR 0018): platform administrators only (platformAdminGuard above and the route's

@@ -529,15 +529,11 @@ export function assertHandoffCurrent(appMetadata: any, authTime: number | null) 
  */
 export async function revokeCustomerSessions(c: C, customerId: string, now = Math.floor(Date.now() / 1000)) {
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-  const auth: any = c.resolve(Modules.AUTH)
-  const { rows } = await pg.raw(`select id, app_metadata from auth_identity where deleted_at is null and app_metadata->>'customer_id' = ?`, [customerId])
-  let n = 0
-  for (const r of rows as any[]) {
-    const meta = r.app_metadata ?? {}
-    const after = Math.max(Number(meta[TOKENS_VALID_AFTER] ?? 0), now)
-    await auth.updateAuthIdentities({ id: r.id, app_metadata: { ...meta, [TOKENS_VALID_AFTER]: after } })
-    n++
-  }
+  // One atomic statement: jsonb_set touches only this key (no lost concurrent app_metadata writes) and greatest() makes "never moves backwards" atomic.
+  const { rows } = await pg.raw(
+    `update auth_identity set app_metadata = jsonb_set(coalesce(app_metadata, '{}'::jsonb), '{${TOKENS_VALID_AFTER}}', to_jsonb(greatest(coalesce((app_metadata->>'${TOKENS_VALID_AFTER}')::bigint, 0), ?::bigint))), updated_at = now()
+      where deleted_at is null and app_metadata->>'customer_id' = ? returning id`, [now, customerId])
+  const n = (rows as any[]).length
   await linkAudit(c, customerId, "customer.sessions.revoke", "success", "sign_out", { identities: n })
   return { revoked: true, valid_after: now, identities: n }
 }

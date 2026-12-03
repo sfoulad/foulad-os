@@ -275,12 +275,16 @@ test("custom-domain store: a 401 the page swallows still ends the session, and t
   assert.ok(/fos_cart=;[^|]*Max-Age=0/.test(sc), sc)
 })
 
-test("any 401 to the customer token ends the session, not only session_revoked (expired or unknown token)", async () => {
-  const sf = await storefront()
-  sf.backend.carts.cart_1 = cartOf()
-  sf.backend.fail["/sedra/customer/account"] = { status: 401, body: { message: "Unauthorized" } }
-  const r = await sf.get("/account", { cookie: `fos_ct=${copied()}; fos_cart=cart_1` })
-  assert.ok(/fos_ct=;[^|]*Max-Age=0/.test(setCookies(r).join(" | ")))
+test("N3: any other 401 (expired or unknown token) ends the session but keeps the cart cookie; only session_revoked clears the cart too", async () => {
+  for (const body of [{ message: "Unauthorized" }, { ok: false, error: { code: "unauthenticated", details: { reason: "session_expired" } } }]) {
+    const sf = await storefront()
+    sf.backend.carts.cart_1 = cartOf()
+    sf.backend.fail["/sedra/customer/account"] = { status: 401, body }
+    const r = await sf.get("/account", { cookie: `fos_ct=${copied()}; fos_cart=cart_1` })
+    const sc = setCookies(r).join(" | ")
+    assert.ok(/fos_ct=;[^|]*Max-Age=0/.test(sc), sc)
+    assert.ok(!/fos_cart=;/.test(sc), `the cart is kept: ${sc}`)
+  }
 })
 
 test("a valid session is untouched, and a 401 with no session sent clears nothing", async () => {

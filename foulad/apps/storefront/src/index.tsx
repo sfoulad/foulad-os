@@ -82,7 +82,9 @@ app.use("*", async (c, next) => {
   await next()
   const rejected = stores.get(c)?.sessionRejected
   if (!rejected || setsSessionCookie(c.res.headers)) return
-  for (const name of STORE_SESSION_COOKIES) deleteCookie(c, name, { path: "/" })
+  // The token always goes. The cart cookie goes only when Core says the session was revoked (a sign-out): plain expiry or an unknown token
+  // keeps the shopper's cart.
+  for (const name of STORE_SESSION_COOKIES) if (name === "fos_ct" || rejected.reason === "session_revoked") deleteCookie(c, name, { path: "/" })
   console.log(JSON.stringify({ msg: "storefront.session_ended", reason: rejected.reason }))
 })
 

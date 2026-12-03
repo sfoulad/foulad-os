@@ -13,7 +13,9 @@ import { POST as revokeRoute } from "../../../api/foulad/customer/account/sessio
 import * as sedraAlias from "../../../api/sedra/customer/account/sessions/revoke/route"
 import { assertCustomerTokenCurrent, assertHandoffCurrent, revokeCustomerSessions, TOKENS_VALID_AFTER, tokenSignedInAfterMarker } from "../customer-auth"
 import { customerTokenRefresh } from "../customer-token-refresh"
-import { isCustomerSignInPath, storeCustomerTokenGuard } from "../store-customer-metadata-guard"
+import { isCustomerSignInPath, refuseCustomerCookieSession, storeCustomerTokenGuard } from "../store-customer-metadata-guard"
+import fs from "fs"
+import path from "path"
 
 const SECRET = "s".repeat(32)
 const T = 1_800_000_000 // a fixed "now" in seconds
@@ -28,19 +30,27 @@ function world() {
     { id: "ai_c_phone", app_metadata: { customer_id: "cus_c", [TOKENS_VALID_AFTER]: T - 500 } },
   ]
   const audits: any[] = []
+  const sqls: string[] = []
   const scope: any = {
     resolve: (k: string) => ({
       [Modules.AUTH]: {
         listAuthIdentities: async (f: any) => identities.filter((i) => i.id === f.id),
         updateAuthIdentities: async (u: any) => { const i = identities.find((x) => x.id === u.id)!; i.app_metadata = u.app_metadata; return i },
       },
-      [ContainerRegistrationKeys.PG_CONNECTION]: { raw: async (_sql: string, a: any[]) => ({ rows: identities.filter((i) => i.app_metadata.customer_id === a[0]) }) },
+      // The revoke is ONE update statement (jsonb_set + greatest, atomic); this fake applies it the way Postgres does.
+      [ContainerRegistrationKeys.PG_CONNECTION]: { raw: async (sql: string, a: any[]) => {
+        sqls.push(sql)
+        if (!/^\s*update auth_identity/.test(sql)) return { rows: identities.filter((i) => i.app_metadata.customer_id === a[0]) }
+        const hit = identities.filter((i) => i.app_metadata.customer_id === a[1])
+        for (const i of hit) i.app_metadata = { ...i.app_metadata, [TOKENS_VALID_AFTER]: Math.max(Number(i.app_metadata[TOKENS_VALID_AFTER] ?? 0), Number(a[0])) }
+        return { rows: hit.map((i) => ({ id: i.id })) }
+      } },
       [ContainerRegistrationKeys.CONFIG_MODULE]: { projectConfig: { http: { jwtSecret: SECRET, jwtExpiresIn: "1d" } } },
       [AGENT_GOVERNANCE_MODULE]: { createAuditLogs: async (r: any) => { audits.push(r); return r } },
       logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn() },
     } as any)[k],
   }
-  return { identities, audits, scope }
+  return { identities, audits, scope, sqls }
 }
 const tok = (claims: Record<string, any>) => jwt.sign({ actor_type: "customer", ...claims }, SECRET)
 const bearer = (claims: Record<string, any>) => `Bearer ${tok(claims)}`
@@ -82,6 +92,14 @@ describe("revokeCustomerSessions (sign-out)", () => {
     expect(w.identities[0].app_metadata[TOKENS_VALID_AFTER]).toBe(T)
     expect(w.audits[0]).toMatchObject({ capability: "customer.sessions.revoke", actor_id: "cus_a", status: "success", channel: "customer" })
     expect(JSON.stringify(w.audits[0])).not.toMatch(/@|\+973/)
+  })
+  it("N1: the revoke is one atomic SQL update (jsonb_set + greatest), not a read-modify-write per identity", async () => {
+    const w = world()
+    await revokeCustomerSessions(w.scope, "cus_a", T)
+    expect(w.sqls).toHaveLength(1)
+    expect(w.sqls[0]).toMatch(/^\s*update auth_identity set app_metadata = jsonb_set\(/)
+    expect(w.sqls[0]).toMatch(/greatest\(/)
+    expect(w.sqls[0]).toMatch(/app_metadata->>'customer_id' = \?/)
   })
   it("a support-recovery marker is kept (higher), a customer with no identities revokes nothing", async () => {
     const w = world()
@@ -218,5 +236,95 @@ describe("POST /sedra/customer/account/sessions/revoke", () => {
     await (revokeRoute as any)(req, r)
     expect(r.statusCode).toBe(401)
     expect(sedraAlias.POST).toBe(revokeRoute)
+  })
+})
+
+describe("B1: a token without auth_time cannot refresh itself past the marker", () => {
+  const stock = { actor_id: "cus_a", auth_identity_id: "ai_a_phone", iat: T - 3600 } // a stock or handed-off token: no auth_time
+  async function refresh(w: ReturnType<typeof world>, claims: Record<string, any>) {
+    const req: any = { scope: w.scope, headers: { authorization: bearer(claims) } }
+    const r = res(); const next = jest.fn()
+    await customerTokenRefresh(req, r, next)
+    return { res: r, next }
+  }
+  it("before sign-out it still goes to Medusa's stock refresh; after sign-out the stock refresh is refused 401 session_revoked", async () => {
+    const w = world()
+    expect((await refresh(w, stock)).next).toHaveBeenCalledTimes(1)
+    await revokeCustomerSessions(w.scope, "cus_a", T)
+    const r = await refresh(w, stock)
+    expect([r.res.statusCode, r.res.body?.error?.details?.reason, r.next.mock.calls.length]).toEqual([401, "session_revoked", 0])
+    // Not even a "newer" stock token issued at or before the marker (the refresh would have given it a fresh iat).
+    expect((await refresh(w, { ...stock, iat: T })).res.statusCode).toBe(401)
+    expect((await refresh(w, { actor_id: "cus_a", auth_identity_id: "ai_a_phone" })).res.statusCode).toBe(401) // no time at all
+  })
+  it("a stock token issued after the marker, and other customers' tokens, still refresh", async () => {
+    const w = world()
+    await revokeCustomerSessions(w.scope, "cus_a", T)
+    expect((await refresh(w, { ...stock, iat: T + 5 })).next).toHaveBeenCalledTimes(1)
+    expect((await refresh(w, { actor_id: "cus_b", auth_identity_id: "ai_b_apple", iat: T - 3600 })).next).toHaveBeenCalledTimes(1)
+  })
+  it("a support-recovery marker blocks such a token too (as on main)", async () => {
+    const w = world()
+    expect((await refresh(w, { actor_id: "cus_c", auth_identity_id: "ai_c_phone", iat: T - 900 })).res.statusCode).toBe(401)
+  })
+})
+
+describe("B2: customers have no cookie sessions", () => {
+  const revokedToken = { actor_id: "cus_a", auth_identity_id: "ai_a_phone", auth_time: T - 3600, iat: T - 3600 }
+  async function makeSession(w: ReturnType<typeof world>, authorization?: string, session?: any) {
+    const req: any = { scope: w.scope, headers: authorization ? { authorization } : {}, session }
+    const r = res(); const next = jest.fn()
+    await refuseCustomerCookieSession(req, r, next)
+    return { res: r, next }
+  }
+  it("a customer token, revoked or not, cannot create a cookie session through POST /auth/session", async () => {
+    const w = world()
+    await revokeCustomerSessions(w.scope, "cus_a", T)
+    for (const claims of [revokedToken, { ...revokedToken, auth_time: T + 5, iat: T + 5 }, { actor_id: "cus_b", auth_identity_id: "ai_b_apple", iat: T }]) {
+      const r = await makeSession(w, bearer(claims))
+      expect([r.res.statusCode, r.res.body?.error?.details?.reason, r.next.mock.calls.length]).toEqual([401, "customer_session_unsupported", 0])
+    }
+  })
+  it("merchant and platform sessions are unaffected, and POST /auth/session is registered with the refusal", async () => {
+    const w = world()
+    expect((await makeSession(w, `Bearer ${jwt.sign({ actor_type: "user", actor_id: "user_1" }, SECRET)}`)).next).toHaveBeenCalledTimes(1)
+    expect((await makeSession(w, undefined)).next).toHaveBeenCalledTimes(1)
+    const r = (middlewares as any).routes.find((x: any) => x.matcher === "/auth/session")
+    expect([r.methods, r.middlewares]).toEqual([["POST"], [refuseCustomerCookieSession]])
+  })
+  it("a customer cookie session that already exists (made before sign-out) is refused by the guard, with or without a bearer token", async () => {
+    const w = world()
+    const session = { auth_context: { actor_type: "customer", actor_id: "cus_a", auth_identity_id: "ai_a_phone" } }
+    for (const authorization of [undefined, bearer({ ...revokedToken, auth_time: T + 5, iat: T + 5 })]) {
+      for (const path of ["/store/customers/me", "/sedra/customer/account/profile", "/store/sedra/orders"]) {
+        const req: any = { scope: w.scope, headers: authorization ? { authorization } : {}, originalUrl: path, session }
+        const r = res(); const next = jest.fn()
+        await storeCustomerTokenGuard(req, r, next)
+        expect([path, r.statusCode, r.body?.error?.details?.reason, next.mock.calls.length]).toEqual([path, 401, "customer_session_unsupported", 0])
+      }
+    }
+    const user: any = { scope: w.scope, headers: {}, originalUrl: "/store/sedra/orders", session: { auth_context: { actor_type: "user", actor_id: "user_1" } } }
+    const next = jest.fn(); await storeCustomerTokenGuard(user, res(), next)
+    expect(next).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("N4: the routes exempt from the central guard are pinned", () => {
+  const API = path.join(__dirname, "../../../api")
+  const files = (dir: string): string[] => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(path.join(dir, d.name)) : d.name === "route.ts" ? [path.join(dir, d.name)] : [])) : [])
+  const toPath = (f: string) => "/" + path.relative(API, path.dirname(f)).split(path.sep).map((s) => s.replace(/^\[(.+)\]$/, ":$1")).join("/")
+  it("exactly the sign-in routes are exempt; the handoff start and every account route are guarded", () => {
+    const all = ["sedra/customer", "foulad/customer", "store/sedra", "store/foulad"].flatMap((d) => files(path.join(API, d)).map(toPath))
+    const exempt = all.filter(isCustomerSignInPath).sort()
+    expect(exempt).toEqual([
+      "/foulad/customer/auth/:provider/callback", "/foulad/customer/auth/:provider/start", "/foulad/customer/auth/complete", "/foulad/customer/auth/email/start",
+      "/foulad/customer/auth/email/verify", "/foulad/customer/auth/id-token", "/foulad/customer/auth/phone/config", "/foulad/customer/auth/phone/start",
+      "/foulad/customer/auth/phone/verify", "/foulad/customer/auth/providers",
+      "/sedra/customer/auth/:provider/callback", "/sedra/customer/auth/:provider/start", "/sedra/customer/auth/complete", "/sedra/customer/auth/email/start",
+      "/sedra/customer/auth/email/verify", "/sedra/customer/auth/id-token", "/sedra/customer/auth/phone/config", "/sedra/customer/auth/phone/start",
+      "/sedra/customer/auth/phone/verify", "/sedra/customer/auth/providers",
+      "/store/foulad/auth/handoff/exchange", "/store/sedra/auth/handoff/exchange",
+    ].sort())
+    for (const p of ["/foulad/customer/auth/handoff", "/sedra/customer/auth/handoff", "/store/foulad/auth/handoff", "/store/sedra/auth/handoff", "/sedra/customer/account/sessions/revoke"]) expect([p, isCustomerSignInPath(p)]).toEqual([p, false])
   })
 })
