@@ -600,7 +600,7 @@ export function hubApp() {
     const f = await c.req.parseBody()
     try {
       const r = await S(c).customer("POST", "/auth/email/verify", { email: String(f.email ?? ""), code: String(f.code ?? "").trim() }, { central: true })
-      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) }); deleteCookie(c, "fos_lo", { path: "/" }) // fresh central sign-in: stores need not ask again
+      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
       return c.redirect(safeNext(c, String(f.next ?? "")), 303)
     } catch (e) { return signinPage(c, { email: String(f.email ?? ""), codeSent: true, next: String(f.next ?? ""), error: e instanceof StoreApiError ? e.message : "Error" }) }
   })
@@ -708,7 +708,7 @@ export function hubApp() {
     try {
       const body = f.choice === "new_account" ? { verification_id: st.v, choice: "new_account" } : { verification_id: st.v, code: String(f.code ?? "").trim() }
       const r = await S(c).customer("POST", "/auth/phone/verify", body, { central: true, headers: st.a ? { "x-firebase-appcheck": st.a } : {} })
-      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) }); deleteCookie(c, "fos_lo", { path: "/" }) // fresh central sign-in: stores need not ask again
+      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
       deleteCookie(c, "sedra_pv", { path: "/account/signin" }); deleteCookie(c, "sedra_pf", { path: "/account/signin" })
       return c.redirect(safeNext(c, st.n), 303)
     } catch (e) {
@@ -724,7 +724,7 @@ export function hubApp() {
     try {
       const body = f.choice === "new_account" ? { verification_id: v.verification_id, choice: "new_account" } : { verification_id: v.verification_id, code: String(f.code ?? "").trim() }
       const r = await S(c).customer("POST", "/auth/phone/verify", body, { central: true, headers: appCheck ? { "x-firebase-appcheck": appCheck } : {} })
-      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) }); deleteCookie(c, "fos_lo", { path: "/" }) // fresh central sign-in: stores need not ask again
+      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
       return c.redirect(safeNext(c, next), 303)
     } catch (e) {
       const reason = e instanceof StoreApiError ? e.body?.error?.details?.reason : null
@@ -742,7 +742,7 @@ export function hubApp() {
   hub.get("/account/signin/complete", async (c) => {
     try {
       const r = await S(c).customer("POST", "/auth/complete", { code: c.req.query("code") ?? "" }, { central: true })
-      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) }); deleteCookie(c, "fos_lo", { path: "/" }) // fresh central sign-in: stores need not ask again
+      setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
       const back = r.return_to && r.return_to.startsWith(HUB.replace("/account", "")) ? new URL(r.return_to).pathname + new URL(r.return_to).search : "/account"
       return c.redirect(safeNext(c, back), 303)
     } catch { return c.redirect("/account/signin?error=expired", 303) }
@@ -769,9 +769,9 @@ export function hubApp() {
       return c.redirect(`${ret}?code=${encodeURIComponent(r.code)}`, 302)
     } catch { deleteCookie(c, "sedra_ct", { path: "/account" }); return c.redirect(`/account/signin?next=${encodeURIComponent(self)}`, 302) }
   })
-  // One sign-out: the central session and the session and cart of every store at sedra.one/<address> (same host, path /). A store on
-  // its own domain keeps its cookie; that browser's next central sign-in then needs the shopper again.
-  hub.post("/account/logout", (c) => { deleteCookie(c, "sedra_ct", { path: "/account" }); deleteCookie(c, "fos_ct", { path: "/" }); deleteCookie(c, "fos_cart", { path: "/" }); return c.redirect("/account/signin", 303) })
+  // Central sign-out ends the central session, so no store can sign the shopper in again through it. A store's own session cookie is
+  // scoped to that store (Path=/<address> on sedra.one, or its own domain) and ends with that store's Sign out, which also ends this one.
+  hub.post("/account/logout", (c) => { deleteCookie(c, "sedra_ct", { path: "/account" }); return c.redirect("/account/signin", 303) })
 
   // Session: 30 days rolling, 90 days at most (D15; v2 tokens only). A token used more than a day after it was minted is exchanged for a
   // fresh one and the cookie renewed; a session past its 90 days is dropped.

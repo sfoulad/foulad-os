@@ -1232,8 +1232,9 @@ app.post("/account/logout", (c) => {
   // here; a store on its own domain cannot reach it, so its next sign-in asks the central page to sign in afresh (fos_lo -> prompt=login)
   // instead of handing the old central session straight back.
   if (new URL(c.req.url).hostname === new URL(HUB).hostname) deleteCookie(c, "sedra_ct", { path: "/account" })
-  setCookie(c, "fos_lo", "1", { ...COOKIE, path: "/", maxAge: 30 * 24 * 3600 })
-  return c.redirect(`${c.env.BASE_PATH ?? ""}/`, 303)
+  else setCookie(c, "fos_lo", "1", { ...COOKIE, path: "/", maxAge: 30 * 24 * 3600 })
+  // Unprefixed like every redirect here: at sedra.one/<address> the address layer (address.ts) adds the base to the Location.
+  return c.redirect("/", 303)
 })
 
 app.get("/robots.txt", (c) => {

@@ -22,7 +22,7 @@ const coreCalls = []
 globalThis.fetch = async (url) => {
   coreCalls.push(String(url))
   const u = String(url)
-  const body = u.includes("/auth/providers") ? { phone: true, email: true, apple: true, google: true } : u.includes("/auth/handoff") ? { code: "handoff-code" } : {}
+  const body = u.includes("/sites/resolve") ? { publishable_key: "pk_qashop", address: "qashop", redirect_to: null } : u.includes("/auth/providers") ? { phone: true, email: true, apple: true, google: true } : u.includes("/auth/handoff") ? { code: "handoff-code" } : {}
   return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })
 }
 const HUB_ENV = { MEDUSA_URL: "https://api.example.test", PUBLISHABLE_KEY: "", ROOT_HOST: "sedra.one" }
@@ -32,18 +32,23 @@ const cookies = (r) => (typeof r.headers.getSetCookie === "function" ? r.headers
 const cleared = (r, name, path) => cookies(r).some((c) => c.startsWith(`${name}=;`) && /Max-Age=0/i.test(c) && c.includes(`Path=${path}`))
 const post = (origin, cookie) => ({ method: "POST", headers: { origin, cookie } })
 
-test("store sign-out on sedra.one ends the store session and the central session, and marks the browser as signed out", async () => {
-  const r = await call("https://sedra.one/account/logout", STORE_ENV, post("https://sedra.one", "fos_ct=store-token; sedra_ct=central-token; fos_cart=cart_1"))
+test("store sign-out at sedra.one/<address> ends the store and central sessions and lands on the store's home page (address layer)", async () => {
+  // Through the address layer, as in production: it prefixes the Location and the store cookie paths with /<address>.
+  const r = await call("https://sedra.one/qashop/account/logout", HUB_ENV, post("https://sedra.one", "fos_ct=store-token; sedra_ct=central-token; fos_cart=cart_1"))
   assert.equal(r.status, 303)
-  assert.ok(cleared(r, "fos_ct", "/"), cookies(r).join("\n"))
-  assert.ok(cleared(r, "fos_cart", "/"))
+  assert.equal(r.headers.get("location"), "/qashop", "the base once (it was /qashop/qashop/, a 404)")
+  assert.ok(cleared(r, "fos_ct", "/qashop"), cookies(r).join("\n"))
+  assert.ok(cleared(r, "fos_cart", "/qashop"))
   assert.ok(cleared(r, "sedra_ct", "/account"), "central session cleared on the same host")
-  assert.ok(cookies(r).some((c) => c.startsWith("fos_lo=1") && /HttpOnly/i.test(c) && /Secure/i.test(c)))
+  assert.ok(!cookies(r).some((c) => c.startsWith("fos_lo=")), "nothing to ask the hub: its session is already gone")
+  const home = await call("https://sedra.one/qashop/", HUB_ENV)
+  assert.notEqual(home.status, 404)
 })
 
 test("store sign-out on its own domain cannot reach the central cookie, so its next sign-in asks the hub to sign in afresh", async () => {
   const r = await call("https://shop.example.com/account/logout", STORE_ENV, post("https://shop.example.com", "fos_ct=store-token"))
   assert.equal(r.status, 303)
+  assert.equal(r.headers.get("location"), "/")
   assert.ok(cleared(r, "fos_ct", "/"))
   assert.ok(!cookies(r).some((c) => c.startsWith("sedra_ct=")), "no cookie for another site")
   assert.ok(cookies(r).some((c) => c.startsWith("fos_lo=1")))
@@ -72,13 +77,11 @@ test("the hub honours prompt=login: the old central session is dropped and the s
   assert.equal(sso.headers.get("location"), "https://shop.example.com/account/sso?code=handoff-code", "without a sign-out, single sign-on is unchanged")
 })
 
-test("hub sign-out ends the central session and the session of the sedra.one stores", async () => {
-  const r = await call("https://sedra.one/account/logout", HUB_ENV, post("https://sedra.one", "sedra_ct=central-token; fos_ct=store-token"))
+test("hub sign-out ends the central session; store sessions are scoped to their store and end with its own Sign out", async () => {
+  const r = await call("https://sedra.one/account/logout", HUB_ENV, post("https://sedra.one", "sedra_ct=central-token"))
   assert.equal(r.status, 303)
   assert.equal(r.headers.get("location"), "/account/signin")
   assert.ok(cleared(r, "sedra_ct", "/account"))
-  assert.ok(cleared(r, "fos_ct", "/"))
-  assert.ok(cleared(r, "fos_cart", "/"), "the previous shopper's cart does not stay on a shared device")
 })
 
 test("on a phone the account menu wraps, so Sign out is on screen (it was the ninth item of a scrolling row)", () => {
