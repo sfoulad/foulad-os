@@ -58,7 +58,8 @@ export default defineSkill({
       : (b.low_stock ?? []).length > 0 ? { en: "Focus: restock the low items.", ar: "الأولوية: أعد تخزين المنتجات المنخفضة." }
       : { en: "Nothing urgent today.", ar: "لا شيء عاجل اليوم." }
     const facts = { yesterday: y, to_fulfill: b.to_fulfill?.count ?? 0, low_stock: (b.low_stock ?? []).length, pending_approvals: b.pending_approvals ?? 0, open_alerts: open, failed_checks: failed, anomaly }
-    const ai = await ctx.ai({ purpose: "scheduled_review", system: "You write one short, factual focus suggestion for a shop's morning briefing, in English and Arabic. Use only the numbers given. Return JSON {\"en\": string, \"ar\": string}.", input: JSON.stringify(facts), max_output_tokens: 200, output_schema: { type: "object", properties: { en: { type: "string" }, ar: { type: "string" } }, required: ["en", "ar"] } }, focus)
+    // max_output_tokens 800: thinking tokens count inside max_tokens, so the ~100-token answer needs headroom.
+    const ai = await ctx.ai({ purpose: "scheduled_review", system: "You write one short, factual focus suggestion for a shop's morning briefing, in English and Arabic. Use only the numbers given. Return JSON {\"en\": string, \"ar\": string}.", input: JSON.stringify(facts), max_output_tokens: 800, output_schema: { type: "object", properties: { en: { type: "string" }, ar: { type: "string" } }, required: ["en", "ar"] } }, focus)
     lines.push(ai.text)
     await ctx.notify({ severity: anomaly ? "warning" : "info", title: { en: "Daily briefing", ar: "الملخص اليومي" }, body: join(lines) }, "managers_and_owners", { kind: "briefing", ai_assisted: ai.ai })
     return { decision: { ...facts, delivered: !ctx.run.dry_run, ai_assisted: ai.ai } }

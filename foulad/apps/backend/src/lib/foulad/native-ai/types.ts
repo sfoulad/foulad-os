@@ -7,8 +7,12 @@
 export const PURPOSES = ["business_partner", "office_assignment", "merchant_conversation", "scheduled_review", "recommendation", "managed_agents_evaluation"] as const
 export type Purpose = (typeof PURPOSES)[number]
 
-/** Sedra routes, mapped to provider models by the provider (Claude: models.ts). */
-export type Route = "default" | "cheaper" | "cheapest"
+/**
+ * Sedra routes, mapped to provider models by the provider (Claude: providers/claude.ts CLAUDE_MODELS).
+ * default = everyday work, lightweight = classification and short tasks, complex = hard multi-step reasoning.
+ * `cheaper` and `cheapest` are the earlier names (kept working as aliases of default and lightweight).
+ */
+export type Route = "default" | "complex" | "lightweight" | "cheaper" | "cheapest"
 export type Effort = "low" | "medium" | "high"
 
 export type SedraMessage = { role: "user" | "assistant"; text: string }
