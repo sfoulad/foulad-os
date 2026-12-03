@@ -7,7 +7,10 @@ independent review and an owner-approved release.
 
 Owner decisions (2026-11-30): business partner question 7 = yes. Sedra supports server-side native AI execution
 alongside external MCP assistants and deterministic workflows, **initially for authorised internal test businesses
-only**. All modes share the same assignment model, specialist identities, permissions, business memory and audit
+only**. Owner decision 2026-12-03 (R3): controlled pre-launch use for an explicit allow-list of legitimate Sedra
+businesses (Foulad Store, Midad, Sedra Marketplace) as well as the internal test business; every gate and spending
+control below stays, and activation is a configuration step after review (see
+`claude-api-product-intelligence-config.md`). All modes share the same assignment model, specialist identities, permissions, business memory and audit
 trail (`docs/living-office-contracts.md`). Skills: `sedra-ai-execution`, `sedra-ai-credits`, `sedra-cost-control`.
 
 ## 1. Credits: what they may pay for
@@ -33,7 +36,7 @@ Business logic speaks Sedra types only; no SDK type, model id format or header l
 ```ts
 interface AiProvider {
   readonly id: string
-  modelFor(route: "default" | "cheaper" | "cheapest"): string
+  modelFor(route: "default" | "complex" | "lightweight" | "cheaper" | "cheapest"): string
   run(task: AiTask, o?: { signal?: AbortSignal }): Promise<AiResult>
 }
 AiTask   = { run_id, tenant_id, purpose, route, effort: low|medium|high, system /* stable, cacheable */, tools: SedraTool[],
@@ -54,9 +57,15 @@ AiResult = { status: completed|refused|failed, text, structured, tool_calls: [{ 
   with `{ simulated: false }` to stand in for a real provider (still no network call).
 - A provider that cannot run (no key, not the production backend, no client) is detected before anything is
   reserved, so it never costs anything.
-- **Claude provider** (`providers/claude.ts`), the first implementation. Routes: default `claude-opus-5-5`, cheaper
-  `claude-sonnet-5-5`, cheapest `claude-haiku-5-5`. It has no HTTP client or SDK dependency: a `send` function must
-  be injected when the owner approves the first live feature. A live-call guard refuses unless `ANTHROPIC_API_KEY`
+- **Claude provider** (`providers/claude.ts`), the first implementation. Routes (owner model strategy 2026-12-03):
+  default `claude-sonnet-5-5`, lightweight `claude-haiku-5-5`, complex `claude-opus-5-5`; the earlier names stay
+  (`cheaper` = default, `cheapest` = lightweight). An assignment uses default unless it is complex (kind `review`,
+  decided deterministically in `run-assignment.ts`). It has a plain `fetch` client (`createClaudeSend`: POST
+  `https://api.anthropic.com/v1/messages`, `x-api-key` read from `ANTHROPIC_API_KEY` at call time, `anthropic-version`
+  header, timeout and caller abort through an AbortSignal, one attempt and no retry; no SDK dependency), wired into
+  `providerOf` for production. It logs request id, model, usage and stop reason only. HTTP error answers (400, 401,
+  429, 5xx, 529) settle as a failed run with zero usage; a timeout or network error is charged the whole reservation.
+  A live-call guard refuses unless `ANTHROPIC_API_KEY`
   is present **and** the process is the production backend (same rule as `runtime-env.ts`), or the owner's one-off
   flag `SEDRA_CLAUDE_LIVE_CALLS=owner-approved` is set. Request mapping (`toClaudeRequest`): system prompt and tool
   list first with `cache_control`, `thinking: { type: "adaptive" }`, `output_config.effort`, `tool_choice: auto`,
@@ -84,7 +93,8 @@ One row per run, attributed to exactly one business. Amounts are integer **usd_e
 | `request_id` (joins the security audit log), `provider_request_id`, `stop_reason`, `error`, `settled_at` | Trace. |
 
 Per-model prices: defaults in `pricing.ts` (Opus 5.5 $4/$20, Sonnet 5.5 $2/$10, Haiku 5.5 $0.10/$0.50 per million
-input/output tokens; cache read 0.1x and cache write 1.25x of input: **to verify**), overridable per model by the
+input/output tokens; cache reads $0.20 (Opus) and $0.10 (Sonnet), Haiku 0.1x of input **to verify**, cache writes
+1.25x of input; Haiku prices hold for prompts up to 100K tokens and larger ones are refused), overridable per model by the
 owner in the execution control (`model_prices`). Unknown models are refused, never guessed.
 
 Cost reporting (`GET /sedra/app/admin/native-ai/usage?period=`): committed cost and tokens by business,
@@ -100,8 +110,7 @@ the verified figure; it is never assumed (no value = no execution).
 
 - `effective cap` = min(owner's optional platform ceiling, credits - reserve), reserve = max(20% of credits,
   configured margin). A configured margin below 20% is ignored.
-- **Admission** of each run (in this order): environment kill switch, runtime kill switch, allow-list, internal test
-  business, not suspended, credits verified, worst-case cost <= per-run ceiling, platform committed + worst case <=
+- **Admission** of each run (in this order): environment kill switch, runtime kill switch, allow-list, not suspended, credits verified, worst-case cost <= per-run ceiling, platform committed + worst case <=
   effective cap (otherwise denied and execution suspended), business committed + worst case <= business cap
   (otherwise `ai_budget_exhausted`). "Committed" = actual cost of settled runs + reservations of open ones.
 - **Atomic reservation**: totals are read and the reservation inserted in one transaction under a Postgres advisory
@@ -149,12 +158,17 @@ Native execution runs for a business only when **all** hold:
 
 1. Environment kill switch: the backend's `SEDRA_NATIVE_AI=enabled` (deploy-level; absent = off).
 2. Runtime kill switch: execution control `enabled = true` (default false).
-3. **Exactly one** business is allow-listed at first (owner NA3). The owner sets it by handle
-   (`allowed_tenant_handle`); there is no default, so nothing runs until it is set. The control refuses any handle
-   that is not an internal test business (`qa-` handle or the platform flag `test_business`); a list with more than
-   one entry is treated as misconfigured and allows nobody.
-4. The business has a completed Living Office activation (living-office-contracts.md §10): deployed SHA, Core
-   integration checks passed on it, Sedra-Apple's confirmation, owner approval.
+3. The business is on the explicit allow-list (owner decision 2026-12-03, replacing NA3's single test business). The
+   platform admin sets it by handle (`allowed_tenant_handles`, up to `MAX_ALLOWED_TENANTS` = 10; `[]` clears it; the
+   older single `allowed_tenant_handle` still works); there is no default, so nothing runs until it is set. Each
+   handle must exist and be active (`unknown_handle`, `tenant_not_active`); a stored list above the cap allows nobody;
+   a business that is suspended is denied at run time. Test businesses and real businesses are treated alike by
+   the gates; test-business runs stay separate in the ledger breakdowns. Each allowed business has its own ceiling
+   (`tenant_ceilings`) or the default `tenant_ceiling_usd_e4`; the control view lists them (`allowed_tenant_ceilings`).
+4. The business has a completed, persistent Living Office activation (living-office-contracts.md §10): Core
+   integration checks passed on it, Sedra-Apple's confirmation, owner approval; and the platform build gate passes
+   for the running build (re-checked automatically per deploy, fails closed). Activation survives deploys, and it never
+   allows AI by itself: gates 1-3 and 5 are separate.
 5. Not suspended, and verified credits are configured.
 
 The control lives in `foulad_ai_execution_control` (one row, `key = "global"`, versioned) and is changed only by
@@ -195,8 +209,8 @@ app makes no model calls; native work runs in Core only.
 ## 9. Owner decisions needed
 
 1. The verified monthly credit amount to configure (execution stays off until it is set).
-2. Default per-business cap (now $5 per month), per-run cap (now $1), and the handle of the one allow-listed test
-   business.
+2. Default per-business cap (now $5 per month), per-run cap (now $1), and the handles of the allow-listed
+   businesses with a ceiling each.
 3. Managed Agents evaluation: not ZDR eligible; whether merchant data may be processed there.
 
 ## 10. Not built yet

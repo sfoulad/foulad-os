@@ -20,11 +20,13 @@ export async function customerTokenRefresh(req: MedusaRequest, res: MedusaRespon
     const { http } = (req.scope as any).resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
     let t: any
     try { t = jwt.verify(raw.replace(/^Bearer\s+/i, ""), http.jwtSecret) } catch { return next() }
-    if (t?.actor_type !== "customer" || typeof t.auth_time !== "number" || !t.auth_identity_id) return next()
+    if (t?.actor_type !== "customer") return next()
+    // EVERY customer token is checked against the sessions-valid-after marker first, with or without auth_time: Medusa's stock refresh (below,
+    // for tokens without auth_time) issues a new iat, so an unchecked revoked token could refresh itself past the marker.
+    await assertCustomerTokenCurrent(req.scope, String(t.actor_id), raw)
+    if (typeof t.auth_time !== "number" || !t.auth_identity_id) return next()
     const [ai] = await (req.scope as any).resolve(Modules.AUTH).listAuthIdentities({ id: t.auth_identity_id }, { take: 1 })
     if (!ai || ai.app_metadata?.customer_id !== t.actor_id) throw new FouladError("unauthenticated", "Please sign in again", { reason: "session_revoked" })
-    // A revoked session (support recovery) cannot be refreshed either.
-    await assertCustomerTokenCurrent(req.scope, t.actor_id, raw)
     // D15: 90 days after the real sign-in the session cannot be extended (flag on only).
     assertSessionRefreshable(t.auth_time)
     const out = mintCustomerToken(req.scope, t.actor_id, ai.id, String(t.auth_provider ?? ""), { auth_time: t.auth_time, sf_since: typeof t.sf_since === "number" ? t.sf_since : null })

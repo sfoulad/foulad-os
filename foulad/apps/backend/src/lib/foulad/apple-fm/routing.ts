@@ -8,8 +8,9 @@ import { ON_DEVICE_LOCALES } from "./shapes"
  *   selects what to recommend (`path: "deterministic"`, `method: "core"`).
  * - On-device AI (Apple Foundation Models) drafts English copy, SEO, summaries, layout suggestions and structured
  *   patches, when the device reports the model available for the locale (`path: "on_device"`).
- * - Cloud AI (native AI, existing budget) only when the business is eligible (internal test businesses today,
- *   native-ai/control.ts) AND a person asked for it; never from a schedule (`path: "cloud"`).
+ * - Cloud AI (native AI, existing budget) only when the business is eligible (any business, test or real: on the AI
+ *   allow-list, verified credits, ceilings configured, office served, not suspended; see the ai.routing_policy handler
+ *   and native-ai/control.ts) AND a person asked for it; never from a schedule (`path: "cloud"`).
  * - Otherwise curated templates (`path: "deterministic"`, `method: "curated_template"`). Arabic on real businesses
  *   is always templates (owner decision 3, 2026-12-01): Apple Foundation Models do not support Arabic.
  */
@@ -30,9 +31,8 @@ export type RoutingInput = {
   /** True only when a person explicitly asked for cloud AI in this action. */
   cloud_requested: boolean
   trigger: "person" | "schedule"
-  /** Server facts: native AI eligibility of the business (native-ai/control.ts eligibility) and test-business flag. */
+  
   cloud_eligible: boolean
-  is_test_business: boolean
 }
 
 export type RoutingDecision = {
@@ -48,13 +48,13 @@ const TEMPLATE = { path: "deterministic", method: "curated_template", fallback: 
 
 export function routeTask(i: RoutingInput): RoutingDecision {
   if ((DETERMINISTIC_TASKS as readonly string[]).includes(i.task)) return { path: "deterministic", method: "core", reason_code: "deterministic_task", fallback: null, uses_cloud_credits: false }
-  const cloudAllowed = i.cloud_eligible && i.is_test_business && i.cloud_requested && i.trigger === "person"
+  const cloudAllowed = i.cloud_eligible && i.cloud_requested && i.trigger === "person"
   const cloud: RoutingDecision = { path: "cloud", method: "native_ai", reason_code: "cloud_requested_eligible", fallback: { path: "deterministic", method: "curated_template" }, uses_cloud_credits: true }
   const onDeviceLocale = (ON_DEVICE_LOCALES as readonly string[]).includes(i.locale)
   if (!onDeviceLocale) {
-    // Arabic: never on device. Real businesses get templates; an eligible test business may use the cloud on request.
+    // Arabic: never on device. A cloud-eligible business may use the cloud on request; otherwise templates.
     if (cloudAllowed) return cloud
-    return { ...TEMPLATE, reason_code: i.is_test_business ? "locale_not_supported_on_device" : "arabic_templates_for_real_businesses" }
+    return { ...TEMPLATE, reason_code: i.cloud_eligible ? "locale_not_supported_on_device" : "arabic_templates_for_real_businesses" }
   }
   if (i.task === "translation") return cloudAllowed ? cloud : { ...TEMPLATE, reason_code: "translation_uses_templates" }
   if (i.device_model === "available") return { path: "on_device", method: "apple_foundation_models", reason_code: "on_device_available", fallback: { path: "deterministic", method: "curated_template" }, uses_cloud_credits: false }

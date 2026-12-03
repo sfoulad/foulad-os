@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import jwt from "jsonwebtoken"
 import { assertCustomerTokenCurrent } from "./customer-auth"
 import { sendError } from "./http"
+import { FouladError } from "./errors"
 
 /**
  * Server-owned customer metadata. Keys starting with `sedra_` or `foulad_` are written by Sedra only (for example the
@@ -59,16 +60,54 @@ function bearerCustomerId(req: MedusaRequest): string | null {
  * Stock /store/customers/me* routes: a revoked customer bearer token (support recovery, ADR 0017) is refused there too
  * (401), not only on Sedra's own customer routes. Tokens are verified with the project's JWT secret first; anything
  * that is not a valid customer bearer token is left to Medusa's own authentication. Cookie sessions are not covered.
+ *
+ * It is also the central customer session guard (sign-out revocation, owner decision 2026-12-03): registered on every /store/* and
+ * /sedra|foulad/customer/* request (api/middlewares.ts), so no route has to remember to check. A token that predates the customer's
+ * "sessions valid after" marker gets 401 details.reason "session_revoked". Sign-in routes (/auth/*, except the handoff start, which
+ * needs a live session) are never blocked by an old token a browser still sends. A passed check is remembered on the request
+ * (`sedraSessionChecked`) so the customer route wrapper does not repeat the lookup.
  */
+export const isCustomerSignInPath = (path: string) => /\/auth\//.test(path) && !/\/auth\/handoff\/?$/.test(path)
+
+/**
+ * Customers use bearer tokens only (storefronts, hub and apps send nothing else). Medusa's stock POST /auth/session would copy a customer
+ * token into a cookie session that no sign-out marker could reach, so customer cookie sessions do not exist here: they cannot be created
+ * (refuseCustomerCookieSession on POST /auth/session) and one that somehow exists is refused by the guard below.
+ */
+const customerSessionUnsupported = () => new FouladError("unauthenticated", "Customer cookie sessions are not supported", { reason: "customer_session_unsupported" }, {
+  en: "Please sign in again.", ar: "يرجى تسجيل الدخول مرة أخرى.",
+})
+const sessionActor = (req: MedusaRequest) => (req as any).session?.auth_context?.actor_type
+
+export async function refuseCustomerCookieSession(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  try {
+    const raw = String(req.headers.authorization ?? "")
+    if (sessionActor(req) === "customer") throw customerSessionUnsupported()
+    if (/^Bearer\s+/i.test(raw)) {
+      const { http } = (req.scope as any).resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
+      let claims: any
+      try { claims = jwt.verify(raw.replace(/^Bearer\s+/i, ""), http.jwtSecret) } catch { return next() }
+      if (claims?.actor_type === "customer") throw customerSessionUnsupported()
+    }
+    next()
+  } catch (e) {
+    sendError(res, e)
+  }
+}
+
 export async function storeCustomerTokenGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   try {
     const raw = String(req.headers.authorization ?? "")
+    const path = String((req as any).originalUrl ?? (req as any).path ?? "").split("?")[0]
+    if (!isCustomerSignInPath(path) && sessionActor(req) === "customer") throw customerSessionUnsupported()
     if (!/^Bearer\s+/i.test(raw)) return next()
+    if (isCustomerSignInPath(path)) return next()
     const { http } = (req.scope as any).resolve(ContainerRegistrationKeys.CONFIG_MODULE).projectConfig
     let claims: any
     try { claims = jwt.verify(raw.replace(/^Bearer\s+/i, ""), http.jwtSecret) } catch { return next() }
     if (claims?.actor_type !== "customer") return next()
     await assertCustomerTokenCurrent(req.scope, String(claims.actor_id), raw)
+    ;(req as any).sedraSessionChecked = raw
     next()
   } catch (e) {
     sendError(res, e)

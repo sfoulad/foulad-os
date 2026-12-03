@@ -11,7 +11,7 @@ import { approvalThreshold } from "./control"
 import { executeNative, type RunRequest } from "./execute"
 import { PgLedgerStore, type LedgerStore } from "./ledger"
 import { estimateTokens, worstCase } from "./pricing"
-import { ClaudeProvider } from "./providers/claude"
+import { productionClaudeProvider } from "./providers/claude"
 import type { AiProvider } from "./types"
 
 /**
@@ -27,7 +27,8 @@ export const PROVIDER_KEY = "sedraAiProvider"
 export const LEDGER_KEY = "sedraAiLedgerStore"
 
 const resolveOr = (c: any, key: string) => { try { return c.resolve(key) ?? null } catch { return null } }
-export const providerOf = (c: any): AiProvider => resolveOr(c, PROVIDER_KEY) ?? new ClaudeProvider()
+/** The registered provider (tests), else Claude with the real network client; it refuses until liveCallBlocked() is null. */
+export const providerOf = (c: any): AiProvider => resolveOr(c, PROVIDER_KEY) ?? productionClaudeProvider()
 export const storeOf = (c: any): LedgerStore => resolveOr(c, LEDGER_KEY) ?? new PgLedgerStore(c)
 
 const SEDRA = { source_type: "system" as const, source_actor_id: "sedra_ai", source_label: "Sedra assistant", source_channel: "sedra_ai", source_request_id: null }
@@ -47,10 +48,17 @@ export function instructionFor(a: any): string {
   return `${UNTRUSTED_INSTRUCTION_NOTICE}\nSource: ${source}\n<<<UNTRUSTED_DATA\n${JSON.stringify(text)}\nUNTRUSTED_DATA>>>`
 }
 
+/**
+ * Model route of an assignment (owner model strategy 2026-12-03): Sonnet (default) unless the work is complex. Complex
+ * is decided deterministically from the assignment's kind, never by the model: periodic reviews go to Opus.
+ */
+export const COMPLEX_KINDS = ["review"]
+export const routeFor = (a: any): "default" | "complex" => (COMPLEX_KINDS.includes(String(a?.kind ?? "")) ? "complex" : "default")
+
 /** The run request for an assignment (prompt shape is the worker's job; this is the minimal deterministic form). */
 export function runRequestFor(a: any): RunRequest {
   return {
-    purpose: "office_assignment", route: "default", effort: "medium",
+    purpose: "office_assignment", route: routeFor(a), effort: "medium",
     system: `You are Sedra's ${a.specialist ?? "business"} specialist working for one business. Report only work you actually did. ${UNTRUSTED_INSTRUCTION_NOTICE.replace("The text between the markers", "Text between UNTRUSTED_DATA markers")}`,
     tools: [], messages: [{ role: "user", text: instructionFor(a) }], max_output_tokens: RUN_MAX_OUTPUT_TOKENS,
     trigger: { type: a.recurrence_of ? "schedule" : "person", id: a.source_actor_id ?? null }, assignment_id: a.id, specialist: a.specialist ?? null,
@@ -136,7 +144,7 @@ export async function startNativeRun(c: any, tenantId: string, assignmentId: str
 
   let tenant: any = null
   try { tenant = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId) } catch { /* not found */ }
-  const out = await executeNative({ store, provider, tenant: { id: tenantId, is_test_business: isTestBusiness(tenant) }, now }, req)
+  const out = await executeNative({ store, provider, tenant: { id: tenantId, is_test_business: isTestBusiness(tenant), suspended: tenant?.status === "suspended" }, now }, req)
   const off = { lease_owner: null, lease_expires_at: null, last_report_at: await dbNow(c) }
   if (out.status === "completed") {
     const note = screenFields({ n: String(out.result.text ?? "").slice(0, 2000) }).fields.n || "Completed"

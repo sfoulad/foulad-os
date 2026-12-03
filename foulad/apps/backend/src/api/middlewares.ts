@@ -18,7 +18,7 @@ import { customerTokenRefresh } from "../lib/foulad/customer-token-refresh"
 import { qaContextMiddleware } from "../lib/foulad/qa-context"
 import { markSessionEmail, phoneCartTransfer, phoneCheckoutEmailGuard } from "../lib/foulad/phone-checkout-email"
 import { phoneSessionCartRedaction, phoneSessionGuard, type PhoneGate } from "../lib/foulad/step-up"
-import { storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
+import { refuseCustomerCookieSession, storeCustomerMetadataGuard, storeCustomerTokenGuard } from "../lib/foulad/store-customer-metadata-guard"
 import { storeOrderMetadataRedaction } from "../lib/foulad/store-order-redaction"
 import { checkoutSignInGuard, checkoutSignInSessionGuard } from "../lib/foulad/checkout-sign-in-guards"
 import { checkoutRevalidationGuard, checkoutRevalidationSessionGuard } from "../lib/foulad/checkout-confirmation"
@@ -257,6 +257,8 @@ export default defineMiddlewares({
     { matcher: "/admin*", middlewares: [platformAdminGuard] },
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
+    // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).
+    { matcher: "/auth/session", methods: ["POST"], middlewares: [refuseCustomerCookieSession] },
     ...PHONE_GATED.map(([matcher, methods, gate]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionGuard(gate)] })) as any[],
     ...PHONE_REDACTED.map(([matcher, methods]) => ({ matcher, methods, middlewares: [phoneCustomerAuth, phoneSessionCartRedaction()] })) as any[],
     // Shopper phone SMS controls (ADR 0018): platform administrators only (platformAdminGuard above and the route's
@@ -279,8 +281,12 @@ export default defineMiddlewares({
     { matcher: "/store/customers/me", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
     { matcher: "/store/customers/me/addresses", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
     { matcher: "/store/customers/me/addresses/:address_id", methods: ["POST"], middlewares: [storeCustomerMetadataGuard] },
-    // A revoked customer token (support recovery) is refused on the stock /store/customers/me routes too.
-    { matcher: "/store/customers/me*", middlewares: [storeCustomerTokenGuard] },
+    // Central customer session guard: a customer bearer token that predates the customer's "sessions valid after" marker (sign-out, or a
+    // support recovery) is refused 401 session_revoked on every store route (stock and Sedra's) and every customer account route, so a
+    // copied token dies with the sign-out and a store on a custom domain learns it on its next call. Not per route.
+    { matcher: "/store/*", middlewares: [storeCustomerTokenGuard] },
+    { matcher: "/sedra/customer/*", middlewares: [storeCustomerTokenGuard] },
+    { matcher: "/foulad/customer/*", middlewares: [storeCustomerTokenGuard] },
     // Profile photos are sent as base64 JSON (at most 2 MB decoded); everything else keeps the default limit.
     { matcher: "/sedra/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },
     { matcher: "/foulad/app/me/avatar", methods: ["POST"], bodyParser: { sizeLimit: "3mb" } },

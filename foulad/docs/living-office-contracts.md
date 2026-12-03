@@ -34,7 +34,7 @@ Related: `docs/native-ai-execution.md` (budget, ledger, approval threshold, susp
   and running Sedra AI work only. External assistants, workflows and commerce events keep running and reporting;
   `ai-usage.state` never blocks them (tested).
 - **Rollout.** The Living Office serves a business only after activation (§10). `capabilities.assign_work` is true
-  only where native AI is also enabled: exactly one allow-listed internal test business at first.
+  only where native AI is also enabled: the allow-listed businesses (owner decision 2026-12-03; internal test businesses first, then legitimate ones).
 
 ## 2. Data model additions (additive)
 
@@ -226,7 +226,7 @@ send `Idempotency-Key`. Returns `{ assignment }` (state `queued`, `execution_mod
 schedule's timezone (daily briefing at 07:00 business time: `FREQ=DAILY;BYHOUR=7;BYMINUTE=0`).
 
 Errors: 403 `living_office_not_enabled`; 403 `native_ai_unavailable` (`details.detail`: `disabled_by_environment`,
-`disabled`, `not_allowed`, `not_test_business`, `not_activated`, `credits_unverified`); 409 `ai_budget_suspended`;
+`disabled`, `not_allowed`, `not_activated`, `credits_unverified`); 409 `ai_budget_suspended`;
 409 `ai_budget_exhausted`; 409 `plan_limit_reached` (20 open, 10 recurring per business until plan entitlements
 exist); 400 `invalid_schedule`.
 
@@ -342,7 +342,7 @@ personal data. Reads are marked untrusted content.
 
 ## 10. Activation checklist (per business)
 
-The Living Office is restricted to approved internal test businesses. Deploying a SHA does not enable it.
+The Living Office is restricted to the allow-listed, activated businesses. Deploying a SHA does not enable it.
 
 **Release flags (unset = off).** `SEDRA_LIVING_OFFICE` must be set for any of this to exist: while it is unset the
 office capabilities from this PR (`office.feed`, `office.assignment.report`, `office.assignments.*`,
@@ -352,26 +352,43 @@ are not listed, the commerce-event subscriber and the lifecycle job do no work a
 (not offered or granted) and the workspace housekeeping job. The specialist personalisation (`office.personalisation.*`,
 PR #48) is not behind either flag. With the flag set, background work runs only for activated businesses.
 
-A business is enabled only when all four steps are recorded in the execution control (`office_activations`), for
-the build that is running now:
+The Living Office has two gates (owner decision 2026-12-03):
 
-1. **Deployed.** The release is deployed; its SHA is the running build's (`FOULAD_BUILD_SHA` or
-   `RAILWAY_GIT_COMMIT_SHA`). A new deploy (different SHA) clears the activation until the steps are repeated.
-2. **Core checks pass on that business.** A platform administrator runs `POST /sedra/app/admin/native-ai/
-   activation-check { tenant_id, deployed_sha }`. The checks are deterministic, use no AI and write nothing to the
-   business's data. They cover: internal test business; schema columns; database-time triggers; office capabilities
-   registered; feed reads; ledger reachable; and `deployed_sha` equals the running build's SHA (a different or unknown
-   SHA fails). They are recorded only when all pass. Re-running them (a new deploy) resets the later steps.
-3. **Sedra-Apple confirms** its Build 11 checks against that business. Recorded with
-   `POST …/native-ai/control { if_version, activation: { tenant_id, apple_confirmed_build } }`; refused before step 2.
-   A new confirmation clears an earlier owner approval.
-4. **Owner approves.** `POST …/native-ai/control { if_version, activation: { tenant_id, owner_approve: true } }`, in
-   a separate call from step 3 (both in one call: 400 `separate_steps_required`), only by an actor listed in
-   `SEDRA_OWNER_ACTOR_IDS` (unset: nobody; otherwise 403 `owner_only`); refused before step 3.
+**Platform release gate (automatic, per build).** Besides `SEDRA_LIVING_OFFICE`, the business-independent Core checks
+(schema columns, database-time triggers, office capabilities registered, and the running build's SHA being known) are
+re-run for every build with no human step: by the Living Office job on every tick, and lazily by the first request after a
+deploy (at most once a minute per build while it is not passing). The result is stored with the build's SHA in its own
+control row (`key = "office_build_gate"`; visible as `office_build_gate` and `office_gate_open` in the control view). It
+fails closed: no record for the running build, a failed record, or an unknown running SHA serves nobody. Deploying a
+SHA does not enable anything by itself.
 
-Only then does `capabilities.living_office` turn on for that business. Native AI additionally needs its own switches
-and the single allow-listed business (native-ai-execution.md §6). `activation: { tenant_id, deactivate: true }`
-switches a business off.
+**Per-business activation (persistent).** A business is served when all three steps are recorded in the execution
+control (`office_activations`) and the platform gate passes for the running build. The record survives deploys; it ends
+only by `activation: { tenant_id, deactivate: true }`, or while the platform gate for the running build is not
+passing. Any active business with a complete record is served, a real one or a test one, and the record is the owner's
+explicit list for the office; a suspended business is not served. Older records (which also carried a deployed SHA)
+that have every step stay active with no migration.
+
+Since follow-up N1 (2026-12-03) the owner gives **one approval per business**, plus Sedra-Apple's one-time build
+confirmation for all businesses:
+
+1. **Sedra-Apple confirms** its minimum build once: `POST …/native-ai/control { if_version, apple_confirmed_build }`
+   (control level; at least `SEDRA_APPLE_MIN_BUILD`, default 11, else 400 `apple_build_below_minimum`; raising the minimum
+   invalidates an older confirmation). The owner's approval is not given in the same call (400 `separate_steps_required`).
+2. **Owner approves, per business.** `POST …/native-ai/control { if_version, activation: { tenant_id, owner_approve: true } }`,
+   only by an actor listed in `SEDRA_OWNER_ACTOR_IDS` (unset: nobody; otherwise 403 `owner_only`). The call runs the Core
+   checks for that business on the spot when none has passed yet (409 `core_checks_failed` with the results; 409
+   `apple_confirmation_missing` before step 1). The checks are deterministic, use no AI and write nothing to the
+   business's data: the business exists and is active; the platform checks above; feed reads; ledger reachable; and the
+   running build's SHA. `POST …/native-ai/activation-check { tenant_id, deployed_sha }` still runs them by hand.
+3. **Core keeps the checks current.** The Living Office job re-runs them for every business with a pending or active
+   record (at most hourly) and stores the latest result on the record (`core_checks.last_checked_at`, `passed`); it is
+   informational and never bumps the control version. Older records with their own per-business Apple confirmation
+   (`activation: { tenant_id, apple_confirmed_build }`) stay valid.
+
+Only then does `capabilities.living_office` turn on for that business. This is separate from paid AI: native AI
+needs its own switches, an AI allow-list entry, verified credits and ceilings (native-ai-execution.md §6); activating
+the office never allows AI spend by itself, and AI is denied for a business whose office is not served.
 
 ## 11. Questions for Sedra-Apple
 
