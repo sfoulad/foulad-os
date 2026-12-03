@@ -946,8 +946,9 @@ app.post("/checkout/complete", async (c) => {
   if (!cart) return c.redirect("/cart", 303)
   // VAT that no longer applies is recalculated first, and the shopper reviews the new total before anything is charged.
   if (vatStale(cart, ctx.tenant)) {
-    await store.refreshTaxes(cart.id).catch(() => null)
-    return c.redirect("/checkout?error=changed", 303)
+    const fresh = await store.refreshTaxes(cart.id).catch(() => null)
+    // Recalculated: the shopper reviews the new total. Refresh failed or still stale: nothing can be placed now (never a loop).
+    return c.redirect(fresh && !vatStale(fresh, ctx.tenant) ? "/checkout?error=changed" : "/checkout?error=unavailable", 303)
   }
   const optionId = String(stateOf(cart).option_id ?? "")
   if (!optionId) return c.redirect("/checkout?edit=2&error=generic", 303)
