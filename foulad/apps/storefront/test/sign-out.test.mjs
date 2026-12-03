@@ -78,6 +78,7 @@ test("hub sign-out ends the central session and the session of the sedra.one sto
   assert.equal(r.headers.get("location"), "/account/signin")
   assert.ok(cleared(r, "sedra_ct", "/account"))
   assert.ok(cleared(r, "fos_ct", "/"))
+  assert.ok(cleared(r, "fos_cart", "/"), "the previous shopper's cart does not stay on a shared device")
 })
 
 test("on a phone the account menu wraps, so Sign out is on screen (it was the ninth item of a scrolling row)", () => {
