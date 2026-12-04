@@ -1,23 +1,28 @@
 import http from "node:http"
 import crypto from "node:crypto"
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createOrderWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { ERP_MODULE } from "../../src/modules/erp"
-import { erpBusinessId, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
+import { BOOKING_MODULE } from "../../src/modules/booking"
+import { erpBusinessId, ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { deliverDue, enqueueErpEvent, erpSyncStatus, retryFailedErpEvents, ERP_BACKOFF_BASE_MS, ERP_DELIVERY_CAPABILITY, type ErpActor, type Sender } from "../../src/lib/foulad/erp/outbox"
-import { emitOrderInvoiced } from "../../src/lib/foulad/erp/emit"
-import type { ErpOutcome } from "../../src/lib/foulad/erp/client"
+import { emitOrderInvoiced, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
+import { emitProductMaster, emitProfileMaster, seedMasterData } from "../../src/lib/foulad/erp/master"
+import { provisionPass, requestProvisioningAgain, PROVISION_MAX_FAILURES, PROVISION_BACKOFF_BASE_MS } from "../../src/lib/foulad/erp/provision"
+import { reconcileBusiness, sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
+import type { ErpOutcome, ProvisionOutcome } from "../../src/lib/foulad/erp/client"
 import erpOrderInvoiced from "../../src/subscribers/erp-order-invoiced"
 
 jest.setTimeout(240 * 1000)
 
 /**
- * Core to ERP financial event outbox (ADR 0021) at the persistence boundary: real Postgres, real module, fake ERP
- * gateway (a stub sender, and once a loopback HTTP server that verifies the signature independently). No live
- * gateway is ever called.
+ * Core to ERP outbox, provisioning, master data, sweep and reconciliation (ADR 0021, contract PR #9 to #12 of sedra-erp)
+ * at the persistence boundary: real Postgres, real module, fake ERP gateway (a stub sender and stub provisioning calls, and
+ * once a loopback HTTP server that verifies the signature independently). No live gateway is ever called.
  */
 medusaIntegrationTestRunner({
   dbName: process.env.SEDRA_IT_DB_NAME,
@@ -31,21 +36,29 @@ medusaIntegrationTestRunner({
       const t: Record<string, any> = {}
       const c = () => getContainer()
       const erp = () => c().resolve(ERP_MODULE) as any
+      const pg = () => c().resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
 
       const invoice = (orderId: string) => ({ type: "order.invoiced", event_id: `ord_${orderId}:invoiced`, order_id: orderId, date: "2026-12-04", customer_id: "cus_test", customer_name: "Test Shopper", lines: [{ sku: "SYN-WIDGET", qty: 1, price: 4.995 }] })
-      const payment = (paymentId: string, orderId: string) => ({ type: "payment.captured", event_id: `pay_${paymentId}:captured`, order_id: orderId, date: "2026-12-04", amount: 5.495 })
-      const enqInvoice = (tenantId: string, orderId: string, env = ON, actor = SYSTEM) =>
-        enqueueErpEvent(c(), { tenantId, type: "order.invoiced", eventId: `ord_${orderId}:invoiced`, sourceId: orderId, event: invoice(orderId), actor }, env)
+      const payment = (paymentId: string, orderId: string) => ({ type: "payment.captured", event_id: `pay_${paymentId}:captured`, order_id: orderId, date: "2026-12-04", amount: 5.495, provider: "other" })
+      const enqInvoice = (tenantId: string, orderId: string, env = ON, actor = SYSTEM, extra: any = {}) =>
+        enqueueErpEvent(c(), { tenantId, type: "order.invoiced", eventId: `ord_${orderId}:invoiced`, sourceId: orderId, event: invoice(orderId), actor, ...extra }, env)
       const enqPayment = (tenantId: string, paymentId: string, orderId: string) =>
-        enqueueErpEvent(c(), { tenantId, type: "payment.captured", eventId: `pay_${paymentId}:captured`, sourceId: paymentId, event: payment(paymentId, orderId), actor: SYSTEM }, ON)
-      /** A fake gateway: records (business, event id) and answers with the given outcome. */
+        enqueueErpEvent(c(), { tenantId, type: "payment.captured", eventId: `pay_${paymentId}:captured`, sourceId: paymentId, event: payment(paymentId, orderId), actor: SYSTEM, dependsOn: [`ord_${orderId}:invoiced`] }, ON)
+      /** The business has an ERP site: delivery starts. */
+      const ready = async (tenantId: string) => {
+        await ensureErpBusiness(c(), tenantId)
+        await setErpProvisioningState(c(), tenantId, "ready")
+      }
+      /** A fake gateway: records what was sent and answers with the given outcome. */
       const fake = (answer: (ev: any) => ErpOutcome) => {
-        const calls: { business: string; event_id: string; company: string | null }[] = []
-        const send: Sender = async (_cfg, business, company, ev: any) => { calls.push({ business, event_id: ev.event_id, company }); return answer(ev) }
+        const calls: { business: string; event_id: string; actor: { user_id: string; role: string }; correlation_id: string }[] = []
+        const send: Sender = async (_cfg, business, req) => { calls.push({ business, event_id: String(req.event.event_id), actor: req.actor, correlation_id: req.correlation_id }); return answer(req.event) }
         return { calls, send }
       }
-      const applied = (ev: any): ErpOutcome => ({ kind: "applied", document: `ACC-SINV-${ev.event_id.length}`, status: 200 })
-      const rows = async (filter: any = {}) => erp().listErpOutboxEvents(filter, { take: 100 })
+      const applied = (ev: any): ErpOutcome => ({ kind: "applied", document: `ACC-SINV-${ev.event_id.length}`, status: 200, duplicate: false })
+      const rows = async (filter: any = {}) => erp().listErpOutboxEvents(filter, { take: 200 })
+      const byId = async (eventId: string) => (await rows({ event_id: eventId }))[0]
+      const deliver = (send: Sender, extra: any = {}) => deliverDue(c(), { env: ON, config: CFG, send, ...extra })
 
       beforeEach(async () => {
         const tenants: any = c().resolve(TENANT_MODULE)
@@ -61,11 +74,15 @@ medusaIntegrationTestRunner({
         t.LOOK = await mk("qa-erp-lookalike", false)
       })
 
+      /* ------------------------------------------------------------------ gates and idempotency */
+
       it("flag off: nothing is written and nothing is sent", async () => {
         expect(await enqInvoice(t.A.tenant.id, "order_off", OFF)).toEqual({ status: "skipped", reason: "disabled" })
         expect(await emitOrderInvoiced(c(), "order_off", null, OFF)).toEqual({ status: "skipped", reason: "disabled" })
         const f = fake(applied)
         expect(await deliverDue(c(), { env: OFF, config: CFG, send: f.send })).toMatchObject({ skipped: "disabled", claimed: 0 })
+        expect(await provisionPass(c(), { env: OFF, config: CFG })).toMatchObject({ skipped: "disabled" })
+        expect(await sweepMissingFacts(c(), { env: OFF })).toMatchObject({ skipped: "disabled" })
         expect(await rows()).toHaveLength(0)
         expect(await erp().listErpBusinesses({}, { take: 10 })).toHaveLength(0)
         expect(f.calls).toHaveLength(0)
@@ -76,12 +93,18 @@ medusaIntegrationTestRunner({
         expect(await enqInvoice(t.LOOK.tenant.id, "order_look")).toEqual({ status: "skipped", reason: "not_test_business" })
         expect(await rows()).toHaveLength(0)
         await enqInvoice(t.A.tenant.id, "order_unflag")
+        await ready(t.A.tenant.id)
         await (c().resolve(TENANT_MODULE) as any).updateTenants({ id: t.A.tenant.id, settings: { test_business: false } })
         const f = fake(applied)
-        const out = await deliverDue(c(), { env: ON, config: CFG, send: f.send })
+        const out = await deliver(f.send)
         expect(out).toMatchObject({ claimed: 1, dead_lettered: 1 })
         expect(f.calls).toHaveLength(0)
         expect((await rows())[0]).toMatchObject({ status: "failed_permanent", last_error_reason: "not_test_business" })
+        // Nor is it ever provisioned.
+        await erp().updateErpBusinesses((await erp().listErpBusinesses({}, { take: 1 })).map((b: any) => ({ id: b.id, state: "requested" })))
+        const started: string[] = []
+        await provisionPass(c(), { env: ON, config: CFG, deps: { start: async (_c, b) => { started.push(b); return { kind: "state", state: "requested", error: null, status: 202 } } } })
+        expect(started).toHaveLength(0)
       })
 
       it("re-emitting the same fact never adds a row, and the business mapping is written once", async () => {
@@ -96,78 +119,108 @@ medusaIntegrationTestRunner({
         expect(biz[0]).toMatchObject({ erp_business_id: erpBusinessId(t.A.tenant.id), state: "requested" })
       })
 
-      it("tenant isolation: each event goes out with its own business id; a row bound to another business is refused", async () => {
-        await enqInvoice(t.A.tenant.id, "order_a")
-        await enqInvoice(t.B.tenant.id, "order_b")
+      it("an event ERP would refuse with 422 is kept as a dead letter before any call (Core mirrors the validator)", async () => {
+        const bad = { ...invoice("order_bad_shape"), core: { total: 1 } }
+        const r = (await enqueueErpEvent(c(), { tenantId: t.A.tenant.id, type: "order.invoiced", eventId: "ord_order_bad_shape:invoiced", sourceId: "order_bad_shape", event: bad, actor: SYSTEM }, ON)) as any
+        expect(r.row).toMatchObject({ status: "failed_permanent", last_error_reason: "contract:core" })
+        await ready(t.A.tenant.id)
         const f = fake(applied)
-        await deliverDue(c(), { env: ON, config: CFG, send: f.send })
+        await deliver(f.send)
+        expect(f.calls).toHaveLength(0)
+      })
+
+      /* ------------------------------------------------------------------ delivery */
+
+      it("sends nothing until the business is ready (provisioned), then delivers", async () => {
+        await enqInvoice(t.A.tenant.id, "order_wait")
+        const f = fake(applied)
+        expect((await deliver(f.send)).claimed).toBe(0)
+        await ready(t.A.tenant.id)
+        expect((await deliver(f.send)).applied).toBe(1)
+        expect(f.calls).toHaveLength(1)
+      })
+
+      it("tenant isolation: each event goes out with its own business id; a row bound to another business is refused", async () => {
+        await enqInvoice(t.A.tenant.id, "order_a_0001")
+        await enqInvoice(t.B.tenant.id, "order_b_0001")
+        await ready(t.A.tenant.id)
+        await ready(t.B.tenant.id)
+        const f = fake(applied)
+        await deliver(f.send)
         const idA = erpBusinessId(t.A.tenant.id), idB = erpBusinessId(t.B.tenant.id)
-        expect(f.calls.sort((x, y) => x.event_id.localeCompare(y.event_id))).toEqual([
-          { business: idA, event_id: "ord_order_a:invoiced", company: null },
-          { business: idB, event_id: "ord_order_b:invoiced", company: null },
-        ])
+        expect(f.calls.map((x) => [x.business, x.event_id]).sort()).toEqual([[idA, "ord_order_a_0001:invoiced"], [idB, "ord_order_b_0001:invoiced"]])
         // A row of business A that claims business B's id (tampering or a bug) is never sent.
         const { row } = (await enqInvoice(t.A.tenant.id, "order_swap")) as any
         await erp().updateErpOutboxEvents({ id: row.id, erp_business_id: idB })
         const g = fake(applied)
-        const out = await deliverDue(c(), { env: ON, config: CFG, send: g.send })
+        const out = await deliver(g.send)
         expect(out).toMatchObject({ claimed: 1, dead_lettered: 1 })
         expect(g.calls).toHaveLength(0)
         expect(await erp().retrieveErpOutboxEvent(row.id)).toMatchObject({ status: "failed_permanent", last_error_reason: "business_mismatch" })
       })
 
-      it("marks a row applied only with the ERP document name, and the business ready", async () => {
-        await enqInvoice(t.A.tenant.id, "order_ok")
-        await deliverDue(c(), { env: ON, config: CFG, send: fake(() => ({ kind: "applied", document: "ACC-SINV-2026-00001", status: 200 })).send })
-        expect((await rows())[0]).toMatchObject({ status: "applied", erp_document: "ACC-SINV-2026-00001", last_http_status: 200, attempts: 1 })
-        expect((await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0].state).toBe("ready")
+      it("sends the originating actor and a stable correlation id; applied only with the ERP document name; a duplicate answer counts as applied", async () => {
+        await enqInvoice(t.A.tenant.id, "order_ok", ON, { type: "user", id: "user_01HACTOR", correlation_id: "req_corr_0001" })
+        await enqInvoice(t.A.tenant.id, "order_sys")
+        await ready(t.A.tenant.id)
+        const f = fake((ev) => ({ kind: "applied", document: "ACC-SINV-2026-00001", status: 200, duplicate: ev.event_id === "ord_order_sys:invoiced" }))
+        await deliver(f.send)
+        const ok = f.calls.find((x) => x.event_id === "ord_order_ok:invoiced")!
+        expect(ok).toMatchObject({ actor: { user_id: "user_01HACTOR", role: "user" }, correlation_id: "req_corr_0001" })
+        const sys = f.calls.find((x) => x.event_id === "ord_order_sys:invoiced")!
+        expect(sys).toMatchObject({ actor: { user_id: "system", role: "system" }, correlation_id: "ord_order_sys:invoiced" })
+        expect(await byId("ord_order_ok:invoiced")).toMatchObject({ status: "applied", erp_document: "ACC-SINV-2026-00001", last_http_status: 200, attempts: 1 })
+        expect((await byId("ord_order_sys:invoiced")).meta).toMatchObject({ erp_duplicate: true })
       })
 
       it("ERP unavailable: the row stays pending with exponential backoff and is retried when due", async () => {
         await enqInvoice(t.A.tenant.id, "order_retry")
+        await ready(t.A.tenant.id)
         const down = fake(() => ({ kind: "retryable", reason: "http_503", status: 503 }))
         const t0 = new Date()
-        await deliverDue(c(), { env: ON, config: CFG, send: down.send, now: t0, rand: () => 0 })
+        await deliver(down.send, { now: t0, rand: () => 0 })
         let r = (await rows())[0]
         expect(r).toMatchObject({ status: "pending", attempts: 1, last_error_reason: "http_503", last_http_status: 503 })
         expect(new Date(r.next_attempt_at).getTime()).toBe(t0.getTime() + ERP_BACKOFF_BASE_MS)
         // Not due yet: nothing is claimed.
-        expect((await deliverDue(c(), { env: ON, config: CFG, send: down.send, now: new Date(t0.getTime() + 10_000) })).claimed).toBe(0)
+        expect((await deliver(down.send, { now: new Date(t0.getTime() + 10_000) })).claimed).toBe(0)
         const t1 = new Date(t0.getTime() + ERP_BACKOFF_BASE_MS + 1000)
-        await deliverDue(c(), { env: ON, config: CFG, send: down.send, now: t1, rand: () => 0 })
+        await deliver(down.send, { now: t1, rand: () => 0 })
         r = (await rows())[0]
         expect(r).toMatchObject({ status: "pending", attempts: 2 })
         expect(new Date(r.next_attempt_at).getTime()).toBe(t1.getTime() + 2 * ERP_BACKOFF_BASE_MS)
         expect(down.calls).toHaveLength(2)
+        // The correlation id is the same on every attempt, so ERP's audit trail ties the retries together.
+        expect(new Set(down.calls.map((x) => x.correlation_id)).size).toBe(1)
         // The ERP comes back: the same event id is applied once.
-        await deliverDue(c(), { env: ON, config: CFG, send: fake(applied).send, now: new Date(t1.getTime() + 3 * ERP_BACKOFF_BASE_MS) })
+        await deliver(fake(applied).send, { now: new Date(t1.getTime() + 3 * ERP_BACKOFF_BASE_MS) })
         expect((await rows())[0]).toMatchObject({ status: "applied", attempts: 3 })
       })
 
-      it("a business without an ERP site waits (not a dead letter)", async () => {
+      it("a site that does not exist yet makes the event wait (not a dead letter)", async () => {
         await enqInvoice(t.A.tenant.id, "order_nosite")
-        const out = await deliverDue(c(), { env: ON, config: CFG, send: fake(() => ({ kind: "not_provisioned", reason: "erp_site_missing", status: 403 })).send })
+        await ready(t.A.tenant.id)
+        const out = await deliver(fake(() => ({ kind: "not_provisioned", reason: "erp_site_missing", status: 404 })).send)
         expect(out).toMatchObject({ waiting_provisioning: 1, dead_lettered: 0 })
         expect((await rows())[0]).toMatchObject({ status: "pending", last_error_reason: "erp_site_missing" })
-        expect((await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0].state).toBe("requested")
       })
 
-      it("a permanent refusal moves to the dead letter, keeps the actor and appears in the failed-operations audit", async () => {
+      it("a permanent refusal moves to the dead letter, keeps the actor and appears in the failed-operations audit; retry_failed puts it back", async () => {
         const actor = { type: "user" as const, id: "user_erp_actor", correlation_id: "corr_erp_1" }
         await enqInvoice(t.A.tenant.id, "order_bad", ON, actor)
-        await deliverDue(c(), { env: ON, config: CFG, send: fake(() => ({ kind: "permanent", reason: "http_417:ValidationError", status: 417 })).send })
+        await ready(t.A.tenant.id)
+        await deliver(fake(() => ({ kind: "permanent", reason: "http_422:rejected", status: 422 })).send)
         const r = (await rows())[0]
-        expect(r).toMatchObject({ status: "failed_permanent", last_error_reason: "http_417:ValidationError", actor_type: "user", actor_id: "user_erp_actor", correlation_id: "corr_erp_1" })
+        expect(r).toMatchObject({ status: "failed_permanent", last_error_reason: "http_422:rejected", actor_type: "user", actor_id: "user_erp_actor", correlation_id: "corr_erp_1" })
         const gov: any = c().resolve(AGENT_GOVERNANCE_MODULE)
         const audit = await gov.listAuditLogs({ tenant_id: t.A.tenant.id, status: ["failed", "denied"] }, { take: 10 })
         expect(audit).toHaveLength(1)
-        expect(audit[0]).toMatchObject({ capability: ERP_DELIVERY_CAPABILITY, actor_type: "user", actor_id: "user_erp_actor", request_id: "corr_erp_1", error: "http_417:ValidationError" })
+        expect(audit[0]).toMatchObject({ capability: ERP_DELIVERY_CAPABILITY, actor_type: "user", actor_id: "user_erp_actor", request_id: "corr_erp_1", error: "http_422:rejected" })
         expect(JSON.stringify(audit[0])).not.toContain("Test Shopper")
-        // Nothing for business B.
         expect(await gov.listAuditLogs({ tenant_id: t.B.tenant.id, status: ["failed"] }, { take: 10 })).toHaveLength(0)
 
         const status = await erpSyncStatus(c(), t.A.tenant.id, ON)
-        expect(status).toMatchObject({ enabled: true, provisioning: { state: "requested" }, outbox: { failed_permanent: 1, dead_letter: 1, pending: 0 }, last_error: { reason: "http_417:ValidationError" } })
+        expect(status).toMatchObject({ enabled: true, provisioning: { state: "ready" }, outbox: { failed_permanent: 1, dead_letter: 1, pending: 0 }, last_error: { reason: "http_422:rejected" } })
         expect((await erpSyncStatus(c(), t.B.tenant.id, ON)).provisioning.state).toBe("none")
 
         expect(await retryFailedErpEvents(c(), t.B.tenant.id)).toMatchObject({ requeued: 0 })
@@ -175,30 +228,62 @@ medusaIntegrationTestRunner({
         expect((await rows())[0]).toMatchObject({ status: "pending", attempts: 0 })
       })
 
-      it("a payment is delivered only after its order's invoice is applied", async () => {
-        await enqPayment(t.A.tenant.id, "pay_x", "order_x")
-        expect((await deliverDue(c(), { env: ON, config: CFG, send: fake(applied).send })).claimed).toBe(0)
-        await enqInvoice(t.A.tenant.id, "order_x")
+      it("a payment is delivered only after its order's invoice is applied; a dead-lettered invoice keeps it waiting and visible", async () => {
+        await ready(t.A.tenant.id)
+        await enqPayment(t.A.tenant.id, "pay_x", "order_x_0001")
+        expect((await deliver(fake(applied).send)).claimed).toBe(0)
+        await enqInvoice(t.A.tenant.id, "order_x_0001")
         const f = fake(applied)
-        await deliverDue(c(), { env: ON, config: CFG, send: f.send })
-        await deliverDue(c(), { env: ON, config: CFG, send: f.send })
-        expect(f.calls.map((x) => x.event_id)).toEqual(["ord_order_x:invoiced", "pay_pay_x:captured"])
+        await deliver(f.send)
+        await deliver(f.send)
+        expect(f.calls.map((x) => x.event_id)).toEqual(["ord_order_x_0001:invoiced", "pay_pay_x:captured"])
+
+        // The invoice is refused: the payment of that order waits (blocked), and goes out after the invoice is retried and applied.
+        await enqPayment(t.A.tenant.id, "pay_y", "order_y_0001")
+        await enqInvoice(t.A.tenant.id, "order_y_0001")
+        const g = fake((ev) => (ev.type === "order.invoiced" ? { kind: "permanent", reason: "http_422:rejected", status: 422 } : applied(ev)))
+        await deliver(g.send)
+        await deliver(g.send)
+        expect(g.calls.map((x) => x.event_id)).toEqual(["ord_order_y_0001:invoiced"])
+        expect((await erpSyncStatus(c(), t.A.tenant.id, ON)).outbox).toMatchObject({ failed_permanent: 1, blocked_by_dead_letter: 1 })
+        await retryFailedErpEvents(c(), t.A.tenant.id)
+        const h = fake(applied)
+        await deliver(h.send)
+        await deliver(h.send)
+        expect(h.calls.map((x) => x.event_id)).toEqual(["ord_order_y_0001:invoiced", "pay_pay_y:captured"])
+        expect((await erpSyncStatus(c(), t.A.tenant.id, ON)).outbox.blocked_by_dead_letter).toBe(0)
+      })
+
+      it("a refund waits for the order's invoice and for any open credit note, so VAT is reversed first", async () => {
+        await ready(t.A.tenant.id)
+        const tid = t.A.tenant.id
+        await enqInvoice(tid, "order_r_0001")
+        const cn = { type: "order.cancelled", event_id: "ord_order_r_0001:cancelled", order_id: "order_r_0001", date: "2026-12-05" }
+        const refund = { type: "payment.refunded", event_id: "ref_refund_r:refunded", order_id: "order_r_0001", date: "2026-12-05", amount: 5.495 }
+        // The refund row exists first (the Medusa events can arrive in either order).
+        await enqueueErpEvent(c(), { tenantId: tid, type: "payment.refunded", eventId: refund.event_id, sourceId: "refund_r", event: refund, actor: SYSTEM, dependsOn: ["ord_order_r_0001:invoiced"] }, ON)
+        await enqueueErpEvent(c(), { tenantId: tid, type: "order.cancelled", eventId: cn.event_id, sourceId: "order_r_0001", event: cn, actor: SYSTEM, dependsOn: ["ord_order_r_0001:invoiced"] }, ON)
+        const f = fake(applied)
+        for (let i = 0; i < 4; i++) await deliver(f.send)
+        expect(f.calls.map((x) => x.event_id)).toEqual(["ord_order_r_0001:invoiced", "ord_order_r_0001:cancelled", "ref_refund_r:refunded"])
       })
 
       it("re-sends a row whose lease expired (crash after sending) and never sends for a suspended business", async () => {
         const { row } = (await enqInvoice(t.A.tenant.id, "order_lease")) as any
+        await ready(t.A.tenant.id)
         await erp().updateErpOutboxEvents({ id: row.id, status: "sent", attempts: 1, next_attempt_at: new Date(Date.now() - 1000) })
         const f = fake(applied)
-        expect((await deliverDue(c(), { env: ON, config: CFG, send: f.send })).applied).toBe(1)
+        expect((await deliver(f.send)).applied).toBe(1)
         await enqInvoice(t.B.tenant.id, "order_susp")
+        await ready(t.B.tenant.id)
         await setErpProvisioningState(c(), t.B.tenant.id, "suspended")
-        expect((await deliverDue(c(), { env: ON, config: CFG, send: f.send })).claimed).toBe(0)
-        await setErpProvisioningState(c(), t.B.tenant.id, "ready", { company: "Synthetic B W.L.L." })
-        await deliverDue(c(), { env: ON, config: CFG, send: f.send })
-        expect(f.calls.find((x) => x.event_id === "ord_order_susp:invoiced")).toMatchObject({ company: "Synthetic B W.L.L." })
+        expect((await deliver(f.send)).claimed).toBe(0)
+        await setErpProvisioningState(c(), t.B.tenant.id, "ready")
+        await deliver(f.send)
+        expect(f.calls.find((x) => x.event_id === "ord_order_susp:invoiced")).toBeTruthy()
       })
 
-      it("end to end over HTTP: the loopback gateway verifies the signature like the Python gateway", async () => {
+      it("end to end over HTTP: the loopback gateway verifies the signature like the Python gateway and gets PR #9's envelope", async () => {
         const seen: any[] = []
         const server = http.createServer((req, res) => {
           const chunks: Buffer[] = []
@@ -209,18 +294,23 @@ medusaIntegrationTestRunner({
             const sts = [req.method, req.url, h("X-Sedra-Business"), h("X-Sedra-Timestamp"), h("X-Sedra-Nonce"), crypto.createHash("sha256").update(body).digest("hex")].join("\n")
             const want = crypto.createHmac("sha256", CFG.secret).update(sts).digest("hex")
             const ok = h("X-Sedra-Key-Id") === CFG.keyId && h("X-Sedra-Signature") === want && Math.abs(Date.now() / 1000 - Number(h("X-Sedra-Timestamp"))) <= 120
-            seen.push({ ok, business: h("X-Sedra-Business"), body: JSON.parse(body.toString("utf8")), nonce: h("X-Sedra-Nonce") })
+            seen.push({ ok, path: req.url, business: h("X-Sedra-Business"), body: JSON.parse(body.toString("utf8")), nonce: h("X-Sedra-Nonce"), rid: h("X-Sedra-Request-Id") })
             res.writeHead(ok ? 200 : 401, { "Content-Type": "application/json" })
-            res.end(ok ? '{"message":"ACC-SINV-HTTP-1"}' : '{"error":"unauthorized"}')
+            res.end(ok ? '{"message":{"ok":true,"document":"ACC-SINV-HTTP-1","doctype":"Sales Invoice","event_id":"x","duplicate":false}}' : '{"error":"unauthorized"}')
           })
         })
         await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()))
         try {
           const port = (server.address() as any).port
-          await enqInvoice(t.A.tenant.id, "order_http")
+          await enqInvoice(t.A.tenant.id, "order_http", ON, { type: "user", id: "user_http_1", correlation_id: "req_http_00001" })
+          await ready(t.A.tenant.id)
           await deliverDue(c(), { env: ON, config: { ...CFG, url: `http://127.0.0.1:${port}` } })
           expect(seen).toHaveLength(1)
-          expect(seen[0]).toMatchObject({ ok: true, business: erpBusinessId(t.A.tenant.id), body: { company: null, ev: invoice("order_http") } })
+          expect(seen[0]).toMatchObject({
+            ok: true, path: "/api/method/sedra_erp.api.apply_event", business: erpBusinessId(t.A.tenant.id), rid: "req_http_00001",
+            body: { event: invoice("order_http"), actor: { user_id: "user_http_1", role: "user" }, correlation_id: "req_http_00001" },
+          })
+          expect(Object.keys(seen[0].body).sort()).toEqual(["actor", "correlation_id", "event"])
           expect(seen[0].nonce).toMatch(/^[0-9a-f]{32}$/)
           expect((await rows())[0]).toMatchObject({ status: "applied", erp_document: "ACC-SINV-HTTP-1" })
         } finally {
@@ -228,39 +318,345 @@ medusaIntegrationTestRunner({
         }
       })
 
+      /* ------------------------------------------------------------------ provisioning (PR #10) */
+
+      describe("provisioning", () => {
+        const startOk = (log: any[], answer: ProvisionOutcome = { kind: "state", state: "requested", error: null, status: 202 }) => async (_c: any, business: string, profile: any) => { log.push({ business, profile }); return answer }
+        const site = async (_c: any, business: string) => ({ kind: "ok" as const, status: { business_id: business, company: "Synthetic A W.L.L.", currency: "BHD", schema: true, profile_version: 1 } })
+        const noSeed = async () => ({ profile: 0, products: 0, customers: 0, unchanged: 0, skipped: 0 })
+        const complete = { cr_number: "123456-1", city: "Manama", address_line1: "Building 1, Road 2" }
+        const setErpProfile = async (tenantId: string, erp_profile: any) => {
+          const [ten] = await (c().resolve(TENANT_MODULE) as any).listTenants({ id: tenantId }, { take: 1 })
+          await (c().resolve(TENANT_MODULE) as any).updateTenants({ id: tenantId, settings: { ...(typeof ten.settings === "string" ? JSON.parse(ten.settings) : ten.settings ?? {}), test_business: true, erp_profile } })
+        }
+
+        it("an incomplete profile is not sent: the business waits and says which fields are missing (nothing is invented)", async () => {
+          await ensureErpBusiness(c(), t.A.tenant.id)
+          const calls: any[] = []
+          const out = await provisionPass(c(), { env: ON, config: CFG, deps: { start: startOk(calls) } })
+          expect(out).toMatchObject({ considered: 1, waiting_profile: 1, started: 0 })
+          expect(calls).toHaveLength(0)
+          const biz = (await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0]
+          expect(biz.state).toBe("requested")
+          expect(biz.last_error_reason).toMatch(/^profile_incomplete:/)
+          expect(biz.last_error_reason).toContain("cr_number")
+          expect(biz.last_error_reason).toContain("address")
+        })
+
+        it("requested to ready: starts with the profile snapshot, polls the agent steps, verifies the site binding, then seeds master data", async () => {
+          await setErpProfile(t.A.tenant.id, complete)
+          await ensureErpBusiness(c(), t.A.tenant.id)
+          const calls: any[] = []
+          const steps: ProvisionOutcome[] = [
+            { kind: "state", state: "db_ready", error: null, status: 200 },
+            { kind: "state", state: "configured", error: null, status: 200 },
+            { kind: "state", state: "active", error: null, status: 200 },
+          ]
+          const seeded: string[] = []
+          const deps = { start: startOk(calls), status: async () => steps.shift()!, site, seed: async (_c: any, tenantId: string) => { seeded.push(tenantId); return noSeed() } }
+          let now = new Date()
+          expect(await provisionPass(c(), { env: ON, config: CFG, now, deps })).toMatchObject({ started: 1 })
+          expect(calls).toHaveLength(1)
+          expect(calls[0].business).toBe(erpBusinessId(t.A.tenant.id))
+          expect(calls[0].profile).toMatchObject({ cr_number: "123456-1", address: { line1: "Building 1, Road 2", city: "Manama" }, country: "Bahrain", currency: "BHD", vat: { registered: false, rate: 10 }, version: 1 })
+          expect(calls[0].profile.logo).toBeUndefined()
+          let biz = (await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0]
+          expect(biz).toMatchObject({ state: "provisioning", erp_step: "requested" })
+          // The poll is not due yet.
+          expect((await provisionPass(c(), { env: ON, config: CFG, now: new Date(now.getTime() + 1000), deps })).considered).toBe(0)
+          for (let i = 0; i < 3; i++) {
+            now = new Date(now.getTime() + 60_000)
+            await provisionPass(c(), { env: ON, config: CFG, now, deps })
+          }
+          biz = (await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0]
+          expect(biz).toMatchObject({ state: "ready", erp_step: "active", erp_company: "Synthetic A W.L.L.", last_error_reason: null, provision_attempts: 0 })
+          expect(seeded).toEqual([t.A.tenant.id])
+          expect(calls).toHaveLength(1)
+          // Events now flow.
+          await enqInvoice(t.A.tenant.id, "order_prov")
+          expect((await deliver(fake(applied).send)).applied).toBe(1)
+        })
+
+        it("a step that reports an error is continued with backoff, and after the limit the business is failed until retry_failed asks again", async () => {
+          await setErpProfile(t.A.tenant.id, complete)
+          await ensureErpBusiness(c(), t.A.tenant.id)
+          const calls: any[] = []
+          const deps = { start: startOk(calls, { kind: "state", state: "registered", error: "step_failed", status: 202 }), status: async () => ({ kind: "state" as const, state: "registered" as const, error: "step_failed", status: 200 }), site, seed: noSeed }
+          let now = new Date()
+          let guard = 0
+          while (((await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0].state !== "failed") && guard++ < 20) {
+            await provisionPass(c(), { env: ON, config: CFG, now, deps })
+            now = new Date(now.getTime() + 31 * 60_000)
+          }
+          const biz = (await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0]
+          expect(biz).toMatchObject({ state: "failed", provision_attempts: PROVISION_MAX_FAILURES })
+          expect(biz.last_error_reason).toBe("provision:step_failed_registered")
+          expect(await erpSyncStatus(c(), t.A.tenant.id, ON)).toMatchObject({ provisioning: { state: "failed", erp_step: "registered" } })
+          // Failed businesses are not delivered to and not polled.
+          await enqInvoice(t.A.tenant.id, "order_failed")
+          expect((await deliver(fake(applied).send)).claimed).toBe(0)
+          expect((await provisionPass(c(), { env: ON, config: CFG, now, deps })).considered).toBe(0)
+          expect(await requestProvisioningAgain(c(), t.B.tenant.id)).toBe(false)
+          expect(await requestProvisioningAgain(c(), t.A.tenant.id)).toBe(true)
+          expect((await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0]).toMatchObject({ state: "requested", provision_attempts: 0 })
+        })
+
+        it("a permanent refusal (the agent's 422 for an unsupported market) fails at once; a retryable one backs off", async () => {
+          await setErpProfile(t.A.tenant.id, complete)
+          await ensureErpBusiness(c(), t.A.tenant.id)
+          const now = new Date()
+          await provisionPass(c(), { env: ON, config: CFG, now, deps: { start: async () => ({ kind: "retryable", reason: "http_502", status: 502 }) } })
+          let biz = (await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0]
+          expect(biz).toMatchObject({ state: "requested", provision_attempts: 1, last_error_reason: "provision:http_502" })
+          expect(new Date(biz.provision_next_at).getTime()).toBe(now.getTime() + PROVISION_BACKOFF_BASE_MS)
+          await provisionPass(c(), { env: ON, config: CFG, now: new Date(now.getTime() + 61_000), deps: { start: async () => ({ kind: "permanent", reason: "http_422:invalid", status: 422 }) } })
+          biz = (await erp().listErpBusinesses({ tenant_id: t.A.tenant.id }))[0]
+          expect(biz).toMatchObject({ state: "failed", last_error_reason: "provision:http_422:invalid" })
+        })
+
+        it("the sweep requests a ledger only for test businesses that opted in with auto_provision", async () => {
+          await setErpProfile(t.A.tenant.id, { ...complete, auto_provision: true })
+          const out = await sweepMissingFacts(c(), { env: ON, skipMaster: true })
+          expect(out.requested).toBe(1)
+          expect((await erp().listErpBusinesses({}, { take: 10 })).map((b: any) => b.tenant_id)).toEqual([t.A.tenant.id])
+        })
+      })
+
+      /* ------------------------------------------------------------------ master data (PR #10) */
+
+      describe("master data", () => {
+        it("product sync emits only changed records, with a monotonic version and a deterministic id, and only for a business that has a ledger", async () => {
+          const productSvc: any = c().resolve(Modules.PRODUCT)
+          const link: any = c().resolve(ContainerRegistrationKeys.LINK)
+          const [p] = await productSvc.createProducts([{ title: "Synthetic widget", metadata: { title_ar: "أداة" }, variants: [{ title: "Default variant", sku: "SYN-W-1", manage_inventory: false }] }])
+          await link.create({ [TENANT_MODULE]: { foulad_tenant_id: t.A.tenant.id }, [Modules.PRODUCT]: { product_id: p.id } })
+          // No ledger requested yet: the catalogue is not pushed.
+          expect(await emitProductMaster(c(), p.id, { env: ON })).toEqual([{ status: "skipped", reason: "no_ledger_requested" }])
+          expect(await rows()).toHaveLength(0)
+          await ensureErpBusiness(c(), t.A.tenant.id)
+          const [first] = (await emitProductMaster(c(), p.id, { env: ON })) as any[]
+          expect(first.status).toBe("created")
+          const variantId = p.variants[0].id
+          expect(first.row).toMatchObject({ event_id: `prd_${variantId}:v1`, type: "product.upserted", source_id: variantId, status: "pending" })
+          expect(first.row.payload).toMatchObject({ sku: "SYN-W-1", name_en: "Synthetic widget", name_ar: "أداة", is_stock_item: false, version: 1, tax_class: "standard" })
+          // Unchanged: nothing.
+          expect((await emitProductMaster(c(), p.id, { env: ON }))[0].status).toBe("unchanged")
+          // Changed: version 2.
+          await productSvc.updateProducts(p.id, { title: "Synthetic widget XL" })
+          const [second] = (await emitProductMaster(c(), p.id, { env: ON })) as any[]
+          expect(second.row).toMatchObject({ event_id: `prd_${variantId}:v2` })
+          expect(second.row.payload.version).toBe(2)
+          expect(await rows({ type: "product.upserted" })).toHaveLength(2)
+          // Another business never gets it.
+          expect(await rows({ tenant_id: t.B.tenant.id })).toHaveLength(0)
+        })
+
+        it("profile.updated: the first one after provisioning is version 2, an unchanged profile adds nothing", async () => {
+          await ensureErpBusiness(c(), t.A.tenant.id)
+          // Without registration number and city the snapshot cannot be built: kept as a dead letter, not invented.
+          const bad = (await emitProfileMaster(c(), t.A.tenant.id, { env: ON })) as any
+          expect(bad.row).toMatchObject({ status: "failed_permanent", last_error_reason: "invalid_input" })
+          const [ten] = await (c().resolve(TENANT_MODULE) as any).listTenants({ id: t.A.tenant.id }, { take: 1 })
+          await (c().resolve(TENANT_MODULE) as any).updateTenants({ id: t.A.tenant.id, settings: { ...(typeof ten.settings === "string" ? JSON.parse(ten.settings) : ten.settings ?? {}), erp_profile: { cr_number: "123456-1", city: "Manama", address_line1: "Road 2" } } })
+          const ok = (await emitProfileMaster(c(), t.A.tenant.id, { env: ON })) as any
+          expect(ok.status).toBe("created")
+          expect(ok.row.event_id).toBe(`prof_${erpBusinessId(t.A.tenant.id)}:v2`)
+          expect(ok.row.payload.profile).toMatchObject({ version: 2, cr_number: "123456-1", country: "Bahrain", currency: "BHD" })
+          expect((await emitProfileMaster(c(), t.A.tenant.id, { env: ON })).status).toBe("unchanged")
+        })
+
+        it("an order's invoice waits for its customer and item events, and delivery goes master data first", async () => {
+          const productSvc: any = c().resolve(Modules.PRODUCT)
+          const link: any = c().resolve(ContainerRegistrationKeys.LINK)
+          const [p] = await productSvc.createProducts([{ title: "Synthetic widget", variants: [{ title: "Default variant", sku: "SYN-W-2", manage_inventory: false, prices: [{ currency_code: "bhd", amount: 4.995 }] }], status: "published" }])
+          await link.create({ [TENANT_MODULE]: { foulad_tenant_id: t.A.tenant.id }, [Modules.PRODUCT]: { product_id: p.id } })
+          const { result: order } = await createOrderWorkflow(c()).run({
+            input: {
+              region_id: t.A.region_id, sales_channel_id: t.A.sales_channel_id, currency_code: "bhd", status: "pending", email: "master-shopper@example.com",
+              items: [{ title: "Synthetic widget", quantity: 2, unit_price: 4.995, variant_id: p.variants[0].id, product_id: p.id }],
+              shipping_methods: [{ name: "Standard", amount: 0.5 }],
+            } as any,
+          })
+          const r = (await emitOrderInvoiced(c(), (order as any).id, "req_master_0001", ON)) as any
+          expect(r.status).toBe("created")
+          expect(r.row.depends_on.length).toBeGreaterThanOrEqual(3)
+          expect(r.row.depends_on).toEqual(expect.arrayContaining([`prd_${p.variants[0].id}:v1`, "prd_delivery:v1"]))
+          expect(r.row.depends_on.some((d: string) => d.startsWith("cus_"))).toBe(true)
+          expect(r.row.payload.lines.map((l: any) => l.sku)).toEqual(["SYN-W-2", "SEDRA-DELIVERY"])
+          // No personal data leaves Core: not even in the customer event.
+          expect(JSON.stringify(await rows())).not.toContain("master-shopper@example.com")
+          await ready(t.A.tenant.id)
+          const f = fake(applied)
+          for (let i = 0; i < 3; i++) await deliver(f.send)
+          const order_ = f.calls.map((x) => x.event_id)
+          expect(order_[order_.length - 1]).toBe(r.row.event_id)
+          expect(order_).toHaveLength(4)
+        })
+
+        it("seedMasterData sends the profile, the delivery item and every product, and is idempotent", async () => {
+          const productSvc: any = c().resolve(Modules.PRODUCT)
+          const link: any = c().resolve(ContainerRegistrationKeys.LINK)
+          const [p] = await productSvc.createProducts([{ title: "Seeded", variants: [{ title: "Default variant", sku: "SYN-S-1" }] }])
+          await link.create({ [TENANT_MODULE]: { foulad_tenant_id: t.A.tenant.id }, [Modules.PRODUCT]: { product_id: p.id } })
+          await ensureErpBusiness(c(), t.A.tenant.id)
+          const first = await seedMasterData(c(), t.A.tenant.id, ON)
+          expect(first.products).toBe(1)
+          const n = (await rows()).length
+          await seedMasterData(c(), t.A.tenant.id, ON)
+          expect((await rows()).length).toBe(n)
+        })
+      })
+
+      /* ------------------------------------------------------------------ real order, payment, refund, cancel: subscribers and sweep */
+
+      const realOrder = async (tenant: any, over: any = {}) => {
+        const { result: order } = await createOrderWorkflow(c()).run({
+          input: { region_id: tenant.region_id, sales_channel_id: tenant.sales_channel_id, currency_code: "bhd", status: "pending", items: [{ title: "Synthetic widget", quantity: 2, unit_price: 4.995 }], metadata: { created_by: "user:user_erp_staff" }, ...over } as any,
+        })
+        return order as any
+      }
+      /** A captured payment on the order, through the real payment tables (provider pp_system_default). */
+      const capturedPayment = async (orderId: string, id: string, amount = 10.989) => {
+        const paymentSvc: any = c().resolve(Modules.PAYMENT)
+        const link: any = c().resolve(ContainerRegistrationKeys.LINK)
+        const [pc] = await paymentSvc.createPaymentCollections([{ currency_code: "bhd", amount }])
+        await link.create({ [Modules.ORDER]: { order_id: orderId }, [Modules.PAYMENT]: { payment_collection_id: pc.id } })
+        await pg().raw(`insert into payment_session (id, currency_code, amount, raw_amount, provider_id, data, context, status, payment_collection_id, created_at, updated_at)
+                        values (?, 'bhd', ?, ?::jsonb, 'pp_system_default', '{}', '{}', 'authorized', ?, now(), now())`, [`payses_${id}`, amount, JSON.stringify({ value: String(amount), precision: 20 }), pc.id])
+        await pg().raw(`insert into payment (id, amount, raw_amount, currency_code, provider_id, data, payment_collection_id, payment_session_id, captured_at, created_at, updated_at)
+                        values (?, ?, ?::jsonb, 'bhd', 'pp_system_default', '{}', ?, ?, now(), now(), now())`, [id, amount, JSON.stringify({ value: String(amount), precision: 20 }), pc.id, `payses_${id}`])
+        await pg().raw(`insert into capture (id, amount, raw_amount, payment_id, created_by, created_at, updated_at) values (?, ?, ?::jsonb, ?, 'user_erp_cashier', now(), now())`, [`capt_${id}`, amount, JSON.stringify({ value: String(amount), precision: 20 }), id])
+        return pc
+      }
+      const refundRow = (paymentId: string, id: string, amount: number) =>
+        pg().raw(`insert into refund (id, amount, raw_amount, payment_id, created_by, status, created_at, updated_at) values (?, ?, ?::jsonb, ?, 'user_erp_staff', 'succeeded', now(), now())`, [id, amount, JSON.stringify({ value: String(amount), precision: 20 }), paymentId])
+
       it("emits order.invoiced from a real order through the subscriber, with the actor from the order", async () => {
         const prev = process.env.SEDRA_ERP_SYNC
         process.env.SEDRA_ERP_SYNC = "1"
         try {
-          const { result: order } = await createOrderWorkflow(c()).run({
-            input: {
-              region_id: t.A.region_id, sales_channel_id: t.A.sales_channel_id, currency_code: "bhd", status: "pending", email: "shopper@example.com",
-              items: [{ title: "Synthetic widget", quantity: 2, unit_price: 4.995 }],
-              metadata: { created_by: "user:user_erp_staff" },
-            } as any,
-          })
-          await erpOrderInvoiced({ event: { name: "order.placed", data: { id: (order as any).id } }, container: c() } as any)
-          await erpOrderInvoiced({ event: { name: "order.completed", data: { id: (order as any).id } }, container: c() } as any)
-          const list = await rows({ tenant_id: t.A.tenant.id })
+          const order = await realOrder(t.A, { email: "shopper@example.com" })
+          await erpOrderInvoiced({ event: { name: "order.placed", data: { id: order.id } }, container: c() } as any)
+          await erpOrderInvoiced({ event: { name: "order.completed", data: { id: order.id } }, container: c() } as any)
+          const list = await rows({ tenant_id: t.A.tenant.id, type: "order.invoiced" })
           expect(list).toHaveLength(1)
           const r = list[0]
-          expect(r).toMatchObject({ event_id: `ord_${(order as any).id}:invoiced`, type: "order.invoiced", status: "pending", actor_type: "user", actor_id: "user_erp_staff", erp_business_id: erpBusinessId(t.A.tenant.id) })
+          expect(r).toMatchObject({ event_id: `ord_${order.id}:invoiced`, type: "order.invoiced", status: "pending", actor_type: "user", actor_id: "user_erp_staff", erp_business_id: erpBusinessId(t.A.tenant.id) })
           expect(r.payload.lines).toHaveLength(1)
           expect(r.payload.lines[0]).toMatchObject({ qty: 2, price: 4.995 })
           // Medusa links the order to a customer by its email: the Core customer id is the ERP party key.
           expect(r.payload.customer_id).toMatch(/^cus_/)
           expect(r.payload.walkin_key).toBeUndefined()
-          expect(JSON.stringify(r.payload)).not.toContain("shopper@example.com")
+          expect(r.payload.core).toBeUndefined()
+          expect(r.meta.core).toMatchObject({ currency: "bhd" })
+          expect(JSON.stringify(await rows())).not.toContain("shopper@example.com")
           // The same order on a real merchant's channel writes nothing.
-          const { result: realOrder } = await createOrderWorkflow(c()).run({
-            input: { region_id: t.REAL.region_id, sales_channel_id: t.REAL.sales_channel_id, currency_code: "bhd", status: "pending", items: [{ title: "x", quantity: 1, unit_price: 1 }] } as any,
-          })
-          await erpOrderInvoiced({ event: { name: "order.placed", data: { id: (realOrder as any).id } }, container: c() } as any)
+          const real = await realOrder(t.REAL, { metadata: {} })
+          await erpOrderInvoiced({ event: { name: "order.placed", data: { id: real.id } }, container: c() } as any)
           expect(await rows({ tenant_id: t.REAL.tenant.id })).toHaveLength(0)
         } finally {
           if (prev === undefined) delete process.env.SEDRA_ERP_SYNC
           else process.env.SEDRA_ERP_SYNC = prev
         }
+      })
+
+      it("catch-up sweep: re-enqueues order, capture, refund and cancellation facts whose subscriber enqueue failed, without duplicates", async () => {
+        const order = await realOrder(t.A)
+        const noise = await realOrder(t.B)
+        await ensureErpBusiness(c(), t.A.tenant.id)
+        await ready(t.A.tenant.id)
+        await capturedPayment(order.id, "pay_sweep1")
+        await refundRow("pay_sweep1", "refund_sweep1", 4.995)
+
+        const first = await sweepMissingFacts(c(), { env: ON, skipMaster: true })
+        expect(first).toMatchObject({ businesses: 1, invoices: 1, payments: 1, refunds: 1, errors: 0 })
+        const ids = (await rows({ tenant_id: t.A.tenant.id })).map((r: any) => r.event_id).sort()
+        expect(ids).toContain("pay_pay_sweep1:captured")
+        expect(ids).toContain("ref_refund_sweep1:refunded")
+        expect(await rows({ tenant_id: t.B.tenant.id })).toHaveLength(0)
+        expect(noise.id).toBeTruthy()
+        // Capture waits for the invoice; the refund waits for the invoice and a moment for its credit note.
+        const cap = await byId("pay_pay_sweep1:captured")
+        expect(cap.depends_on).toEqual([`ord_${order.id}:invoiced`])
+        expect(cap.payload).toMatchObject({ amount: 10.989, provider: "other" })
+        expect(cap.actor_id).toBe("user_erp_cashier")
+        const ref = await byId("ref_refund_sweep1:refunded")
+        expect(new Date(ref.next_attempt_at).getTime()).toBeGreaterThan(Date.now() + 30_000)
+        // Second pass: nothing new, no duplicates.
+        const again = await sweepMissingFacts(c(), { env: ON, skipMaster: true })
+        expect(again).toMatchObject({ invoices: 0, payments: 0, refunds: 0, cancellations: 0, errors: 0 })
+        expect((await rows({ tenant_id: t.A.tenant.id })).map((r: any) => r.event_id).sort()).toEqual(ids)
+        // Canceled afterwards: the cancellation is swept once.
+        await pg().raw(`update "order" set status = 'canceled', canceled_at = now() where id = ?`, [order.id])
+        expect((await sweepMissingFacts(c(), { env: ON, skipMaster: true })).cancellations).toBe(1)
+        // A refund event for the same payment is idempotent too.
+        expect((await emitPaymentRefunded(c(), "pay_sweep1", null, ON)).map((x: any) => x.status)).toEqual(["exists"])
+      })
+
+      it("catch-up sweep: a canceled order that was invoiced gets its credit note", async () => {
+        const order = await realOrder(t.A)
+        await ensureErpBusiness(c(), t.A.tenant.id)
+        expect((await sweepMissingFacts(c(), { env: ON, skipMaster: true })).invoices).toBe(1)
+        await pg().raw(`update "order" set status = 'canceled', canceled_at = now() where id = ?`, [order.id])
+        expect((await sweepMissingFacts(c(), { env: ON, skipMaster: true })).cancellations).toBe(1)
+        const cn = await byId(`ord_${order.id}:cancelled`)
+        expect(cn).toMatchObject({ type: "order.cancelled", depends_on: [`ord_${order.id}:invoiced`], status: "pending" })
+        expect((await sweepMissingFacts(c(), { env: ON, skipMaster: true })).cancellations).toBe(0)
+      })
+
+      it("a captured payment of a booking becomes deposit.received (no invoice needed)", async () => {
+        const paymentSvc: any = c().resolve(Modules.PAYMENT)
+        const [pc] = await paymentSvc.createPaymentCollections([{ currency_code: "bhd", amount: 3 }])
+        const start = new Date(Date.now() + 864e5)
+        await (c().resolve(BOOKING_MODULE) as any).createBookings([{
+          tenant_id: t.A.tenant.id, reference: "ERP-BK-1", location_id: "loc_erp", service_id: "svc_erp", starts_at: start, ends_at: new Date(+start + 3600e3), block_starts_at: start, block_ends_at: new Date(+start + 3600e3),
+          status: "confirmed", price: "10.000", currency_code: "bhd", deposit_amount: "3.000", paid_amount: "3.000", payment_mode: "deposit", payment_status: "deposit_paid", channel: "app", payment_collection_id: pc.id,
+        }])
+        await pg().raw(`insert into payment_session (id, currency_code, amount, raw_amount, provider_id, data, context, status, payment_collection_id, created_at, updated_at) values ('payses_dep', 'bhd', 3, '{"value":"3","precision":20}', 'pp_system_default', '{}', '{}', 'authorized', ?, now(), now())`, [pc.id])
+        await pg().raw(`insert into payment (id, amount, raw_amount, currency_code, provider_id, data, payment_collection_id, payment_session_id, captured_at, created_at, updated_at) values ('pay_dep1', 3, '{"value":"3","precision":20}', 'bhd', 'pp_system_default', '{}', ?, 'payses_dep', now(), now(), now())`, [pc.id])
+        await ensureErpBusiness(c(), t.A.tenant.id)
+        expect((await sweepMissingFacts(c(), { env: ON, skipMaster: true })).payments).toBe(1)
+        const d = await byId("pay_pay_dep1:deposit")
+        expect(d).toMatchObject({ type: "deposit.received", status: "pending", depends_on: [] })
+        expect(d.payload).toMatchObject({ amount: 3, walkin_key: "walkin", customer_name: "Walk-in customer" })
+        expect(d.payload.order_id).toBeUndefined()
+      })
+
+      /* ------------------------------------------------------------------ reconciliation */
+
+      it("reconcile: matched amounts are recorded; a document ERP lacks is sent again; a mismatch is audited; Core's tax is never recomputed", async () => {
+        const tid = t.A.tenant.id
+        const meta = { core: { expected_invoice_total: 10.989 } }
+        await enqInvoice(tid, "order_m1", ON, SYSTEM, { meta })
+        await enqInvoice(tid, "order_m2", ON, SYSTEM, { meta })
+        await enqInvoice(tid, "order_m3", ON, SYSTEM, { meta })
+        await enqPayment(tid, "pay_m1", "order_m1")
+        await ready(tid)
+        const f = fake(applied)
+        for (let i = 0; i < 3; i++) await deliver(f.send)
+        expect((await rows({ status: "applied" })).length).toBe(4)
+        const found = (id: string, amount: number, extra: any = {}) => ({ doctype: "Sales Invoice", document: `D-${id}`, docstatus: 1, posting_date: "2026-12-04", amount, outstanding: 0, order_id: null, is_return: 0, payment_type: null, ...extra })
+        const later = new Date(Date.now() + 10 * 60_000)
+        const out = await reconcileBusiness(c(), tid, {
+          env: ON, config: CFG, now: later,
+          reconcile: async () => ({
+            kind: "ok", missing: ["ord_order_m3:invoiced"], totals: { invoiced: 0, receivable: 0, invoices: 0, received: 0, payments: 0 },
+            found: { "ord_order_m1:invoiced": found("m1", 10.99), "ord_order_m2:invoiced": found("m2", 11.2), "pay_pay_m1:captured": found("p1", 5.495, { doctype: "Payment Entry", payment_type: "Receive" }) },
+          }),
+        })
+        expect(out).toMatchObject({ checked: 4, matched: 2, mismatch: 1, requeued: 1 })
+        // 10.990 against Core's 10.989 is a rounding difference at ERP; 11.200 is not.
+        expect((await byId("ord_order_m1:invoiced")).meta.reconcile).toMatchObject({ status: "matched", erp_amount: 10.99, core_amount: 10.989 })
+        expect((await byId("ord_order_m2:invoiced")).meta.reconcile).toMatchObject({ status: "mismatch", erp_amount: 11.2 })
+        expect(await byId("ord_order_m3:invoiced")).toMatchObject({ status: "pending", attempts: 0 })
+        expect((await byId("ord_order_m3:invoiced")).meta.reconcile).toMatchObject({ status: "erp_missing", requeues: 1 })
+        const audit = await (c().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ tenant_id: tid, status: ["failed"] }, { take: 10 })
+        expect(audit.map((a: any) => a.error)).toEqual(["reconcile_mismatch"])
+        expect((await erpSyncStatus(c(), tid, ON)).reconcile).toMatchObject({ matched: 2, mismatch: 1, erp_missing: 1 })
+        // Flag off or not configured: nothing is asked.
+        expect(await reconcileBusiness(c(), tid, { env: OFF, config: CFG })).toMatchObject({ skipped: "disabled" })
+        expect(await reconcileBusiness(c(), tid, { env: ON, config: null })).toMatchObject({ skipped: "not_configured" })
+        expect(await reconcileBusiness(c(), t.B.tenant.id, { env: ON, config: CFG })).toMatchObject({ skipped: "not_ready" })
       })
     })
   },
