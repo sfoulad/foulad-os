@@ -243,7 +243,13 @@ await check("hold expiry releases the slot", async () => {
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL || "postgres://foulad:foulad_dev_only@127.0.0.1:55432/foulad_os" })
   await db.connect(); await db.query(`update foulad_booking set hold_expires_at = now() - interval '1 minute' where id = $1`, [h.id]); await db.end()
   const c = await inv("bookings.confirm", { id: h.id }, { idempotency_key: key() })
-  assert(c.status === 409 && c.json.error.details.reason === "hold_expired", `${c.status} ${JSON.stringify(c.json).slice(0, 200)}`)
+  // Two actors can expire an overdue hold: confirm itself (409 reason hold_expired) or the production server's own
+  // sedra-booking-holds job (every minute), which can run between the back-dating above and this call; the hold is then
+  // already "expired" and confirm answers 409 "Booking is expired" without a reason. Either way the contract is the same:
+  // confirm is refused with 409, the hold ends expired and the slot is free (asserted below).
+  const err = c.json?.error ?? {}
+  const refused = c.status === 409 && (err.details?.reason === "hold_expired" || err.message === "Booking is expired")
+  assert(refused, `${c.status} ${JSON.stringify(c.json).slice(0, 200)}`)
   const g = ok(await inv("bookings.get", { id: h.id }), "get")
   assert(g.booking.status === "expired", g.booking.status)
   const again = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "After expiry" } }, { idempotency_key: key() }), "rehold")
