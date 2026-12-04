@@ -59,11 +59,21 @@ const HEADER = `${hdr("background:color-mix(in srgb,var(--bg) 84%,transparent);c
 .ds-sedra .icon{border-radius:999px;color:var(--text)}.ds-sedra a.icon:hover,.ds-sedra summary.icon:hover{background:var(--wash)}.ds-sedra .icon .lang{font-size:13px;font-weight:600}
 .ds-sedra .badge{background:var(--primary);color:var(--on-primary);box-shadow:0 0 0 2px var(--bg)}
 .ds-sedra .bar{background:var(--wash);color:var(--text);border-bottom:1px solid var(--hairline);font-size:13px;font-weight:500;padding:8px 16px;letter-spacing:0}.ds-sedra .bar.preview{background:#7a5b00;color:#fff}
-.ds-sedra .menu-panel{margin:0;padding:6px 16px 16px;background:var(--bg);border-bottom:1px solid var(--hairline);box-shadow:var(--shadow-lg);animation:ds-sheet .22s var(--ease) both}
+html:has(> body.ds-sedra > .bar:not(.preview)){background:color-mix(in srgb,var(--text) 4%,var(--bg))}
+/* Phone menu: a side drawer from the start edge (right in Arabic) over a dimmed page; no script. The open summary becomes the full-screen backdrop (tap outside closes) and its X sits above the drawer. */
+.ds-sedra header.site:has(> .hdr > .menu[open]){z-index:100;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:var(--bg)!important}
+html:has(body.ds-sedra .menu[open]){overflow:hidden}
+.ds-sedra .menu[open]>summary::before{content:"";position:fixed;inset:0;z-index:59;background:rgb(0 0 0/.38);cursor:default;animation:ds-fade .2s ease both}
+.ds-sedra .menu[open]>summary .x{display:block;position:fixed;z-index:61;top:calc(env(safe-area-inset-top) + 8px);inset-inline-start:calc(env(safe-area-inset-left) + 8px);box-sizing:content-box;padding:11px;border-radius:999px;color:var(--text)}
+.ds-sedra .menu[open]>summary>svg:first-child{visibility:hidden}
+.ds-sedra .menu-panel{position:fixed;top:0;bottom:0;inset-inline-start:0;inset-inline-end:auto;z-index:60;width:min(86vw,340px);height:100vh;height:100dvh;max-height:none;box-sizing:border-box;margin:0;padding:calc(env(safe-area-inset-top) + 4px) 20px calc(env(safe-area-inset-bottom) + 24px);padding-inline-start:calc(env(safe-area-inset-left) + 20px);background:var(--bg);border:0;border-inline-end:1px solid var(--hairline);box-shadow:var(--shadow-lg);overflow-y:auto;overscroll-behavior:contain;animation:ds-drawer .28s var(--ease) both}
+[dir=rtl] .ds-sedra .menu-panel{animation-name:ds-drawer-rtl}
+.ds-sedra .menu-title{display:flex;align-items:center;min-height:60px;padding-inline-start:44px;margin-bottom:4px;font-size:17px;font-weight:600;border-bottom:1px solid var(--hairline)}
 .ds-sedra .menu-panel a{min-height:52px;font-size:17px;font-weight:500;border-bottom:1px solid var(--hairline)}
+@keyframes ds-drawer{from{transform:translateX(-100%)}to{transform:none}}@keyframes ds-drawer-rtl{from{transform:translateX(100%)}to{transform:none}}@keyframes ds-fade{from{opacity:0}to{opacity:1}}
 .ds-sedra .tabbar{background:color-mix(in srgb,var(--bg) 86%,transparent);-webkit-backdrop-filter:saturate(1.8) blur(18px);backdrop-filter:saturate(1.8) blur(18px);border-top:1px solid var(--hairline)}
+.ds-sedra{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}.ds-sedra .tabbar{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
 .ds-sedra .tabbar a{font-size:11px;font-weight:500;gap:3px;transition:color .15s}.ds-sedra .tabbar a.on{color:var(--text);font-weight:600}
-@keyframes ds-sheet{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 @media (max-width:760px){.ds-sedra header.site .wrap.hdr{padding-inline:8px}.ds-sedra header.site .logo{padding-inline:6px}}`
 
 const CARDS = `.ds-sedra .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 12px;margin:20px 0 var(--space-section)}
@@ -115,7 +125,7 @@ const HERO = `.ds-sedra .hero{padding:clamp(24px,6vw,72px) 0 0}.ds-sedra .hero h
 @media (min-width:761px){.ds-sedra .photo-frame{aspect-ratio:16/7}}
 @keyframes ds-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}@keyframes ds-art{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:no-preference){body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>*{animation:ds-in .7s var(--ease) both}body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>:nth-child(2){animation-delay:.07s}body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>:nth-child(3){animation-delay:.14s}body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>:nth-child(4){animation-delay:.21s}body.ds-sedra:not(.motion-none) .hero-art .art,body.ds-sedra:not(.motion-none) .hero-photo .photo-frame{animation:ds-art .9s var(--ease) .1s both}}
-@media (prefers-reduced-motion:reduce){.ds-sedra .menu-panel{animation:none}}`
+@media (prefers-reduced-motion:reduce){.ds-sedra .menu-panel,.ds-sedra .menu[open]>summary::before{animation:none}}`
 
 const SECTIONS = `.ds-sedra .features{display:grid;grid-template-columns:1fr;gap:0;margin:0;border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline)}
 .ds-sedra .feature{display:grid;grid-template-columns:36px 1fr;column-gap:14px;align-items:start;padding:18px 0;border:0;border-radius:0;background:none;border-bottom:1px solid var(--hairline)}.ds-sedra .feature:last-child{border-bottom:0}
