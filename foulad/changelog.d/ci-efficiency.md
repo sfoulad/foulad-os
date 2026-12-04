@@ -1,0 +1,5 @@
+ci: change-aware pipeline, sharded integration tests, deterministic tests, changelog fragments
+
+- CI (foulad-ci.yml): a `changes` job decides what runs; any path outside an explicit allowlist (storefront only, gateway only, docs only) runs the full pipeline. The backend job is split into `backend-build`, four `backend-integration` shards and `backend-acceptance`, which run in parallel; `ci-required` is the single check to require in branch protection. `push` to foulad/main, a nightly schedule and manual runs always run everything.
+- Tests: scheduled jobs no longer run inside the integration test server (`SEDRA_DISABLE_SCHEDULED_JOBS=1`, ignored in a production runtime; a test that exercises a job calls its handler directly). The finance report timing loop runs only with `SEDRA_BENCHMARK=1`; every equality assertion still runs on every PR. The booking acceptance hold-expiry check no longer races the production-mode server's own `sedra-booking-holds` job.
+- Changelog: PRs add `foulad/changelog.d/<short-name>.md` instead of editing `foulad/CHANGELOG.md`; `foulad/tools/ops/changelog-collect.mjs` folds them in at release. No contract change.
