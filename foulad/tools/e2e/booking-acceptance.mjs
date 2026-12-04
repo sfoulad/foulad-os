@@ -3,7 +3,9 @@
  * Sedra Bookings acceptance suite (WRITES demo data; local by default).
  *   BASE_URL=http://localhost:9000 SECRETS=../../apps/backend/.seed-secrets.json DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node booking-acceptance.mjs
  * Uses the QA Shop test business (never a real merchant). Creates its own location, staff, resources and services per run.
- * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): when the server reports customer_auth_v2 for qa-shop, a guest cannot hold a slot online (the staff bookings.hold below is the offline path) and cannot
+ * Owner decision 2026-12-04: a staff-assisted booking (bookings.hold, bookings.confirm) needs a customer already linked to the business; there is no guest path
+ * for any actor. The suite signs in (or registers) a customer of qa-shop and books for them with customer_id; it also checks the refusals (customer_identification_required).
+ * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): when the server reports customer_auth_v2 for qa-shop, a guest cannot hold a slot online and cannot
  * pay or confirm a deposit booking (401 sign_in_required); the hold then follows a signed-in QA customer (Firebase test number),
  * who pays, confirms, reschedules and cancels it. That needs
  *   QA_PHONE_NUMBER (e.g. +16505550102; fallback +16505550103) and QA_PHONE_CODE (its code from the Firebase console;
@@ -74,6 +76,28 @@ const ctx = {}
 const D15 = (await qaCheckoutPolicy({ base: BASE, publishableKey: PK, regionId: S.tenants[T].region_id })).customer_auth_v2
 console.log(`customer_auth_v2 reported by the server: ${D15}`)
 
+// A customer already linked to qa-shop: the identified customer every staff booking below is made for (owner 2026-12-04, no guest bookings).
+// D15 on: the Firebase test-number customer (signing in at the business links them). D15 off (local): an email customer who links themselves.
+const jwtActorId = (token) => JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).actor_id
+async function linkedCustomer() {
+  if (ctx.cust) return ctx.cust
+  if (D15) {
+    ctx.qa = ctx.qa ?? (await signInQaCustomer({ base: BASE, publishableKey: PK }))
+    ctx.cust = ctx.qa.customer_id
+  } else {
+    const email = `booking-cust-${rid()}@example.com`, password = `Bk-${rid()}-pass1!`
+    const reg = await http("POST", "/auth/customer/emailpass/register", { body: { email, password } })
+    assert(reg.status === 200, `register customer ${reg.status}`)
+    const login = await http("POST", "/auth/customer/emailpass", { body: { email, password } })
+    assert(login.status === 200 && login.json?.token, `customer login ${login.status}`)
+    const link = await http("POST", "/store/sedra/customers/link", { token: login.json.token, pk: PK })
+    assert(link.status === 200 && link.json.linked === true, `link customer ${link.status}`)
+    ctx.cust = jwtActorId(login.json.token)
+  }
+  assert(ctx.cust, "a linked customer")
+  return ctx.cust
+}
+
 // Next local date (Asia/Bahrain) that is a working day (Sat-Thu), at least 2 days out so min-notice never interferes.
 function nextWorkday(tz, offsetDays = 2) {
   for (let i = offsetDays; i < offsetDays + 10; i++) {
@@ -109,7 +133,8 @@ await check("setup: super admin, reservations module, location with a lunch brea
     name: "QA Massage", price: "20", duration_min: 30, slot_interval_min: 30, min_notice_min: 0, location_ids: [ctx.loc], resource_requirements: [{ type: ctx.room.type, quantity: 1 }],
   }, { idempotency_key: key() }), "massage")
   ctx.day = nextWorkday("Asia/Bahrain")
-  return { day: ctx.day }
+  await linkedCustomer()
+  return { day: ctx.day, customer_linked: true }
 })
 
 await check("availability: real slots only, none overlapping the 13:00-14:00 break, Bahrain time zone", async () => {
@@ -127,7 +152,7 @@ await check("availability: real slots only, none overlapping the 13:00-14:00 bre
 })
 
 await check("double booking prevented: 10 concurrent holds on one exclusive chair → exactly 1 succeeds", async () => {
-  const attempts = await Promise.all(Array.from({ length: 10 }, (_, i) => inv("bookings.hold", { service_id: ctx.cut.id, location_id: ctx.loc, starts_at: ctx.slot, guest: { name: `Concurrent ${i}` } }, { idempotency_key: key() })))
+  const attempts = await Promise.all(Array.from({ length: 10 }, (_, i) => inv("bookings.hold", { service_id: ctx.cut.id, location_id: ctx.loc, starts_at: ctx.slot, customer_id: ctx.cust }, { idempotency_key: key() })))
   const wins = attempts.filter((a) => a.json?.ok)
   assert(wins.length === 1, `winners ${wins.length}; statuses ${attempts.map((a) => a.status).join(",")}`)
   assert(attempts.filter((a) => !a.json?.ok).every((a) => a.json?.error?.code === "conflict"), "losers get conflict")
@@ -138,16 +163,35 @@ await check("double booking prevented: 10 concurrent holds on one exclusive chai
 
 await check("shared capacity: 10 concurrent holds on a 2-person room → exactly 2 succeed", async () => {
   const start = at(ctx.day, "15:00", "+03:00")
-  const attempts = await Promise.all(Array.from({ length: 10 }, (_, i) => inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: `Room ${i}` } }, { idempotency_key: key() })))
+  const attempts = await Promise.all(Array.from({ length: 10 }, (_, i) => inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, customer_id: ctx.cust }, { idempotency_key: key() })))
   const wins = attempts.filter((a) => a.json?.ok).length
   assert(wins === 2, `winners ${wins}`)
 })
 
 await check("idempotent hold: same key replays, never double-books", async () => {
   const k = key(), start = at(ctx.day, "11:30", "+03:00")
-  const a = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Idem" } }, { idempotency_key: k }), "first")
-  const b = await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Idem" } }, { idempotency_key: k })
+  const a = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, customer_id: ctx.cust }, { idempotency_key: k }), "first")
+  const b = await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, customer_id: ctx.cust }, { idempotency_key: k })
   assert(b.json.status === "replayed" && b.json.data.booking.id === a.booking.id, JSON.stringify(b.json).slice(0, 200))
+})
+
+await check("no guest bookings: guest details, no customer, an unlinked customer and a contact-less request are all refused identically (customer_identification_required)", async () => {
+  const start = at(ctx.day, "15:30", "+03:00")
+  const refused = async (extra, what) => {
+    const r = await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, ...extra }, { idempotency_key: key() })
+    assert(r.status === 409 && r.json.error.code === "conflict" && r.json.error.details.reason === "customer_identification_required" && r.json.error.user_message?.en && r.json.error.user_message?.ar, `${what}: ${r.status} ${JSON.stringify(r.json).slice(0, 250)}`)
+    return JSON.stringify({ status: r.status, error: { code: r.json.error.code, message: r.json.error.message, details: r.json.error.details, user_message: r.json.error.user_message } })
+  }
+  const guest = await refused({ guest: { name: "Walk In", phone: "+97333123456" } }, "guest details")
+  const none = await refused({}, "no customer")
+  const unlinked = await refused({ customer_id: "cus_01JXXXXXXXXXXXXXXXXXXXXXXX" }, "a customer not linked to this business")
+  const unmatched = await refused({ contact: { phone: "+97333999999" } }, "a contact that matches no linked customer")
+  assert(guest === none && none === unlinked && unlinked === unmatched, "every refusal is identical")
+  const dry = await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Walk In" } }, { idempotency_key: key(), dry_run: true })
+  assert(dry.status === 409 && dry.json.error.details.reason === "customer_identification_required", `dry_run refuses too: ${dry.status}`)
+  // A hold of a linked customer is accepted (and released by expiry; the slot is not used by other checks).
+  const okHold = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, customer_id: ctx.cust }, { idempotency_key: key() }), "linked customer hold").booking
+  assert(okHold.customer?.customer_id === ctx.cust, JSON.stringify(okHold.customer))
 })
 
 await check("public API: services, locations, staff (names only) and availability; nothing private leaks", async () => {
@@ -177,7 +221,7 @@ await check("guest booking with deposit: hold → sandbox payment → policy mus
     assert(early.status === 401 && early.json.error.details.reason === "sign_in_required", `D15: guest confirm -> ${early.status} ${JSON.stringify(early.json)}`)
     const guestPay = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/payment`, { pk: PK, headers: hdr, body: { provider_id: "pp_sedra_sandbox", data: { scenario: "success" } } })
     assert(guestPay.status === 401 && guestPay.json.error.details.reason === "sign_in_required", `D15: guest deposit payment -> ${guestPay.status} ${JSON.stringify(guestPay.json)}`)
-    ctx.qa = await signInQaCustomer({ base: BASE, publishableKey: PK })
+    ctx.qa = ctx.qa ?? (await signInQaCustomer({ base: BASE, publishableKey: PK }))
     const other = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/payment`, { token: ctx.qa.token, pk: PK, body: { provider_id: "pp_sedra_sandbox", data: { scenario: "success" } } })
     assert(other.status === 404, `D15: the QA customer cannot take over a hold without its access token -> ${other.status}`)
   } else {
@@ -222,7 +266,7 @@ await check("customer cancellation inside the free window refunds the deposit in
 
 await check("lifecycle: confirm (pay at location) → check in → start → complete; invalid transition refused", async () => {
   const start = at(ctx.day, "09:30", "+03:00")
-  const h = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Walk In" } }, { idempotency_key: key() }), "hold").booking
+  const h = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, customer_id: ctx.cust }, { idempotency_key: key() }), "hold").booking
   assert(h.payment_mode === "pay_at_location", h.payment_mode)
   for (const step of ["bookings.confirm", "bookings.check_in", "bookings.start", "bookings.complete"]) ok(await inv(step, { id: h.id }, { idempotency_key: key() }), step)
   const bad = await inv("bookings.no_show", { id: h.id }, { idempotency_key: key() })
@@ -234,7 +278,7 @@ await check("lifecycle: confirm (pay at location) → check in → start → com
 
 await check("hold expiry releases the slot", async () => {
   const start = at(ctx.day, "12:00", "+03:00")
-  const h = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Expire" }, hold_minutes: 2 }, { idempotency_key: key() }), "hold").booking
+  const h = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, customer_id: ctx.cust, hold_minutes: 2 }, { idempotency_key: key() }), "hold").booking
   assert(h.hold_expires_at, "hold has an expiry")
   if (!local) return { skipped: "time travel only available locally" }
   // Locally: move the deadline into the past, then confirm must fail with hold_expired and the slot must be free again.
@@ -246,7 +290,7 @@ await check("hold expiry releases the slot", async () => {
   assert(c.status === 409 && c.json.error.details.reason === "hold_expired", `${c.status} ${JSON.stringify(c.json).slice(0, 200)}`)
   const g = ok(await inv("bookings.get", { id: h.id }), "get")
   assert(g.booking.status === "expired", g.booking.status)
-  const again = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "After expiry" } }, { idempotency_key: key() }), "rehold")
+  const again = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, customer_id: ctx.cust }, { idempotency_key: key() }), "rehold")
   assert(again.booking.status === "hold", "slot reusable after expiry")
 })
 
@@ -283,12 +327,15 @@ await adminCheck("AI credential: can search and hold, cannot cancel directly; ca
   const agent = (cap, input, extra = {}) => http("POST", `/sedra/agent/invoke/${cap}`, { token: AI, body: { tenant: T, input, ...extra } })
   const s = await agent("bookings.availability.search", { service_id: ctx.massage.id, location_id: ctx.loc, from_date: ctx.day, days: 1 })
   assert(s.json.ok && s.json.data.slots.length > 0, `AI search ${s.status}`)
-  const h = await agent("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: at(ctx.day, "17:30", "+03:00"), guest: { name: "AI guest" } }, { idempotency_key: key() })
+  // Owner decision 2026-12-04: no guest bookings for an API credential or an AI assistant either.
+  const guestTry = await agent("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: at(ctx.day, "17:30", "+03:00"), guest: { name: "AI guest" } }, { idempotency_key: key() })
+  assert(guestTry.status === 409 && guestTry.json.error.details.reason === "customer_identification_required", `AI guest hold must be refused ${guestTry.status} ${JSON.stringify(guestTry.json).slice(0, 200)}`)
+  const h = await agent("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: at(ctx.day, "17:30", "+03:00"), customer_id: ctx.cust }, { idempotency_key: key() })
   assert(h.json.ok, `AI hold ${JSON.stringify(h.json).slice(0, 200)}`)
-  const aiGuest = h.json.data.booking.customer
-  assert(aiGuest.name === null && aiGuest.has_name === true && aiGuest.email === null && aiGuest.phone === null && !JSON.stringify(h.json.data).includes("AI guest"), `AI booking view withholds the guest ${JSON.stringify(aiGuest)}`)
+  const aiView = h.json.data.booking.customer
+  assert(aiView.customer_id === ctx.cust && aiView.name === undefined, `AI booking view shows the customer id only ${JSON.stringify(aiView)}`)
   const asPerson = ok(await inv("bookings.get", { id: h.json.data.booking.id }), "person get")
-  assert(asPerson.booking.customer.name === "AI guest", "people still see the guest name")
+  assert(asPerson.booking.customer.customer_id === ctx.cust, "people see the same linked customer")
   ok(await inv("bookings.confirm", { id: h.json.data.booking.id }, { idempotency_key: key() }), "confirm")
   const direct = await agent("bookings.cancel", { id: h.json.data.booking.id }, { idempotency_key: key() })
   assert(direct.status === 403, `AI direct cancel -> ${direct.status}`)

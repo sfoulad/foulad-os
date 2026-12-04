@@ -90,6 +90,8 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   // A staff-recorded (offline or assisted) order needs a way to identify the customer (ADR 0019 point 6).
   staff_identification_required: { en: "Enter the customer's phone number or email, or choose an existing customer, to record this order.", ar: "أدخل رقم هاتف العميل أو بريده الإلكتروني، أو اختر عميلًا موجودًا، لتسجيل هذا الطلب." },
   staff_only: { en: "Only signed-in business staff can record an order for a customer. Online customers sign in to order.", ar: "يمكن لموظفي النشاط التجاري المسجّلين فقط تسجيل طلب لعميل. يسجّل العملاء عبر الإنترنت الدخول لإتمام طلباتهم." },
+  // A staff-assisted booking (hold or confirm) needs an identified customer who is already linked to this business (ADR 0019 offline amendment, owner decision 2026-12-04).
+  customer_identification_required: { en: "To book for a customer, choose a customer of this business or enter the phone number or email they signed up with. Guest bookings are not allowed.", ar: "لإجراء حجز لعميل، اختر عميلًا من عملاء هذا النشاط التجاري أو أدخل رقم الهاتف أو البريد الإلكتروني الذي سجّل به. الحجز كضيف غير مسموح به." },
   // Shopper phone sign-in (ADR 0018).
   phone_country_not_allowed: { en: "The United States and other +1 (NANP) countries cannot be enabled for phone sign-in: no real +1 number may receive an SMS", ar: "لا يمكن تفعيل الولايات المتحدة ودول الترقيم +1 الأخرى لتسجيل الدخول بالهاتف: لا يجوز إرسال رسالة نصية إلى أي رقم حقيقي برمز +1" },
   phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },

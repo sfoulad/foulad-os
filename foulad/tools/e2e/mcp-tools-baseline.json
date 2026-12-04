@@ -255,8 +255,17 @@
      "accept_policy": {
       "type": "boolean"
      },
+     "contact": {
+      "type": "object"
+     },
+     "customer_id": {
+      "type": "string"
+     },
      "dry_run": {
       "type": "boolean"
+     },
+     "guest": {
+      "type": "object"
      },
      "id": {
       "type": "string"
@@ -368,6 +377,9 @@
      "starts_at"
     ],
     "properties": {
+     "contact": {
+      "type": "object"
+     },
      "customer_id": {
       "type": "string"
      },

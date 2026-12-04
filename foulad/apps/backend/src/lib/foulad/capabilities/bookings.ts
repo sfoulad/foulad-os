@@ -7,6 +7,7 @@ import { isPerson, withholdContact, withholdText } from "../ai-disclosure"
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { computeSlots } from "../booking/availability"
+import { assertStaffConfirmCustomer, resolveStaffBookingCustomer } from "../booking/staff-customer"
 import { ACTIVE, STATUSES, fmtMoney, cancelBooking, cancellationTerms, confirmHold, createHold, paymentPlan, rescheduleBooking, transition } from "../booking/engine"
 import { bookingReport, windowFor } from "../booking/reports"
 import { HHMM, isValidTimeZone, zonedToUtc } from "../booking/time"
@@ -328,19 +329,30 @@ defineCapability({
   },
 })
 
+/** The customer's contact as staff enter it: resolved like orders.create (a verified contact of a customer this business already has). */
+const BookingContact = z.object({ name: z.string().max(120).optional(), email: z.email().optional(), phone: z.string().max(40).optional() }).strict()
+const LegacyGuest = z.object({ name: z.string().min(1).max(120), email: z.string().email().optional(), phone: z.string().max(40).optional() }).strict()
+
 defineCapability({
   name: "bookings.hold", title: "Create a booking hold",
-  description: "Temporarily reserves a real available slot (default 10 minutes) for a customer or guest. Prevents double booking. Confirm it with bookings.confirm. Requires idempotency_key.",
+  description: "Temporarily reserves a real available slot (default 10 minutes) for an identified customer of this business. Prevents double booking. Confirm it with bookings.confirm. Requires idempotency_key. "
+    + "Owner decision 2026-12-04: there are no guest bookings. Identify the customer with customer_id (a customer already linked to this business) or with contact (phone and/or email, the same rule as orders.create: it resolves only to a customer this business already has; signed-in staff in the Sedra app only, API credentials and AI connections use customer_id). "
+    + "With no identified linked customer the hold is refused with 409 customer_identification_required, identically for an unknown, unverified or other-business customer. "
+    + "guest (free-text name, email, phone) is still accepted by the schema so old clients get a clear answer, but it is always refused with customer_identification_required for every actor, API credentials and AI connections included. Booking for a walk-in who is not yet a customer of the business is not supported here.",
   action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true,
   input: z.object({ service_id: id("bsvc"), location_id: id("bloc"), staff_id: id("bstf").optional(), starts_at: iso, customer_id: z.string().max(60).optional(),
-    guest: z.object({ name: z.string().min(1).max(120), email: z.string().email().optional(), phone: z.string().max(40).optional() }).strict().optional(), note: z.string().max(1000).optional(), hold_minutes: z.number().int().min(2).max(30).optional() }).strict()
-    .refine((b) => b.customer_id || b.guest, "customer_id or guest is required"),
+    contact: BookingContact.optional(),
+    /** @deprecated refused for every actor (customer_identification_required); kept so existing clients receive the reason instead of a schema error. */
+    guest: LegacyGuest.optional(),
+    note: z.string().max(1000).optional(), hold_minutes: z.number().int().min(2).max(30).optional() }).strict(),
   preview: async (ctx, i) => {
+    await resolveStaffBookingCustomer(ctx.container, ctx.tenantId!, ctx.actor, i)
     const r = await computeSlots({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, onlyStart: new Date(i.starts_at) })
     return { available: r.slots.length > 0, slot: r.slots[0] ?? null }
   },
   handler: async (ctx, i) => {
-    const r = await createHold({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, startsAt: new Date(i.starts_at), customerId: i.customer_id ?? null, guest: i.guest ?? null, channel: ctx.channel, createdBy: `${ctx.actor.type}:${ctx.actor.id}`, customerNote: i.note, holdMinutes: i.hold_minutes })
+    const customerId = await resolveStaffBookingCustomer(ctx.container, ctx.tenantId!, ctx.actor, i)
+    const r = await createHold({ container: ctx.container, tenantId: ctx.tenantId! }, { serviceId: i.service_id, locationId: i.location_id, staffId: i.staff_id, startsAt: new Date(i.starts_at), customerId, guest: null, channel: ctx.channel, createdBy: `${ctx.actor.type}:${ctx.actor.id}`, customerNote: i.note, holdMinutes: i.hold_minutes })
     return { booking: bookingFor(ctx.actor, r.booking) }
   },
 })
@@ -357,9 +369,18 @@ const simple = (name: string, title: string, to: any, description: string, minRo
 
 defineCapability({
   name: "bookings.confirm", title: "Confirm a booking hold",
-  description: "Confirms a hold. Free and pay-at-location bookings confirm directly; deposit/prepaid bookings confirm only after the payment provider authorizes the payment server-side. accept_policy records the customer's acceptance of the cancellation policy when it has fees.",
-  action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true, input: z.object({ id: id("bkg"), accept_policy: z.boolean().optional() }).strict(),
-  handler: async (ctx, i) => ({ booking: bookingFor(ctx.actor, (await confirmHold({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { acceptPolicy: i.accept_policy })).booking) }),
+  description: "Confirms a hold. Free and pay-at-location bookings confirm directly; deposit/prepaid bookings confirm only after the payment provider authorizes the payment server-side. accept_policy records the customer's acceptance of the cancellation policy when it has fees. "
+    + "The booking must belong to an identified customer who is linked to this business (owner decision 2026-12-04: no guest bookings). A hold that has no customer (made before this rule) needs customer_id or contact (the same rules as bookings.hold) to be confirmed; otherwise it is refused with 409 customer_identification_required. "
+    + "A booking that already has a customer is never moved to another: naming a different one is refused. guest is still accepted by the schema and always refused.",
+  action: "write", scope: "bookings:write", minRole: "operator", tenantScoped: true,
+  input: z.object({ id: id("bkg"), accept_policy: z.boolean().optional(), customer_id: z.string().max(60).optional(), contact: BookingContact.optional(),
+    /** @deprecated refused for every actor (customer_identification_required). */
+    guest: LegacyGuest.optional() }).strict(),
+  handler: async (ctx, i) => {
+    const [b] = await owned(ctx, "Booking", [i.id])
+    await assertStaffConfirmCustomer(ctx.container, ctx.tenantId!, ctx.actor, b, i)
+    return { booking: bookingFor(ctx.actor, (await confirmHold({ container: ctx.container, tenantId: ctx.tenantId! }, i.id, actorOf(ctx), { acceptPolicy: i.accept_policy, staff: true })).booking) }
+  },
 })
 simple("bookings.approve", "Approve a pending booking", "confirmed", "Approves a booking waiting for merchant confirmation (services that require confirmation).", "manager")
 simple("bookings.check_in", "Check a customer in", "checked_in", "Marks the customer as arrived.")

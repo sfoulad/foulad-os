@@ -33,7 +33,8 @@ methods of [ADR 0017](0017-provider-identity-linking-policy.md). The discovery i
      the last stop). A legacy guest hold follows the person who signs in, with the guest access token as proof
      (`attachGuestBookingForCustomer`). This ends the guest booking with a deposit.
    - App API and MCP capabilities cannot complete a shopper cart or confirm a shopper booking; the staff capabilities
-     (`orders.create`, `bookings.hold`, `bookings.confirm`) are the offline path (point 6 of the offline amendment below).
+     (`orders.create`, `bookings.hold`, `bookings.confirm`) are the offline path (point 6 of the offline amendment below). Bookings
+     are not a guest path: a staff-assisted booking needs an identified customer already linked to the business (point 6 of the amendment).
    - Storefront: `GET /checkout/guest`, the `fos_guest` cookie, the guest branch of the checkout gate and the guest link are removed.
      A leftover `fos_guest` cookie does nothing. The cart cookie and return path survive sign-in, including the SSO retry
      (`fos_sso_retry`, `/account/via/sedra?retry=1`).
@@ -202,9 +203,9 @@ checkout either: the staff member identifies the customer.
 2. **Who.** Only an authenticated person with the operator role or higher (`requireStaffActor`: `actor.type === "user"`, plus the
    capability's own role gate). A storefront or shopper session, an API credential, an AI connection and a device cannot use the
    `contact` path (`staff_only`, 403); they may only pass an existing `customer_id` of the business. Open for owner
-   confirmation: whether API credentials with a service role should also be allowed the contact path. Note (N1): `bookings.hold`
-   and `bookings.confirm` stay open to `api_client` actors with guest details, while the `orders.create` contact path is human staff
-   only; aligning them is a pending owner decision.
+   confirmation: whether API credentials with a service role should also be allowed the contact path. Note (N1, closed by point 6):
+   `bookings.hold` and `bookings.confirm` no longer accept guest details from any actor; their `contact` path is human staff only,
+   like `orders.create`.
 3. **Residual risk.** None from linking: because only an existing customer of the business can be linked, the contact path is not an
    enumeration oracle. Staff can still see the customers their business already has, as before.
 4. **Sign-in dead end (v2).** A shopper whose Google or Apple sign-in carries an email that is not authoritative for the
@@ -219,3 +220,19 @@ checkout either: the staff member identifies the customer.
    `extra_countries` only adds non-GCC countries. **US condition:** the US stays on the Firebase SMS allowlist only for the
    fictional QA numbers (555-01XX); no real +1 number may ever be sent an SMS. The SMS settings save refuses the US and every NANP
    country with `phone_country_not_allowed`, and `parseShopperPhone` ignores such entries even if already stored.
+6. **Staff-assisted bookings (owner decision 2026-12-04, verbatim: "For staff-assisted bookings, require an identified customer linked
+   to the business. Do not introduce an alternative guest checkout path through API credentials.").** `bookings.hold` and
+   `bookings.confirm` (the only merchant-side routes that create or confirm a booking; `createHold` and `confirmHold` are the last
+   stop) require ONE of: (a) a `customer_id` already linked to this business (`TenantScope.hasCustomer`), or (b) a `contact` (phone
+   and/or email) that resolves to such a customer by exactly the `orders.create` rule (`identifyStaffContact`; signed-in staff only,
+   `staff_only` for an API credential or AI connection). Anything else (no identity, an unknown id, a customer of another business, an
+   unverified, ambiguous or unmatched contact) is refused with ONE identical response: 409 `conflict`,
+   `details.reason: "customer_identification_required"`, en/ar `user_message`. Unlike `orders.create`, an unmatched contact is never
+   recorded as `staff_recorded`: a booking has no unidentified variant. The free-text `guest` input (name, email, phone) stays in the
+   schema so old clients receive the reason, and is refused for every actor, API credentials and AI connections included; no guest path
+   is left on the merchant side. `bookings.confirm` of a hold that has no customer (made before this rule) needs `customer_id` or
+   `contact` and attaches the customer with a compare-and-set; a booking that already has a customer is never moved to another.
+   Moving an existing booking (`bookings.reschedule`, `bookings.assign`) carries the booking's identity over unchanged and creates no
+   new one. Shopper (storefront and marketplace) bookings are unchanged: sign-in required. **Out of scope, follow-up:** a walk-in who
+   is not yet a customer of the business cannot be booked from the merchant side, and Core builds no customer-creation path here. The
+   customer joins the business by their own sign-in (or an order), after which staff can book for them.

@@ -7,6 +7,7 @@ import { blockFor, computeSlots } from "./availability"
 import { assertCanTransact } from "../onboarding/verification"
 import { assertSandboxProviderAllowed } from "../sandbox-only"
 import { customerAuthV2ForTenantId } from "../customer-auth-v2"
+import { customerIdentificationRequired, isLinkedCustomer } from "./staff-customer"
 
 /**
  * Booking engine. Invariants:
@@ -83,10 +84,16 @@ async function assertOnlineCustomer(c: Ctx, tenantId: string | null | undefined,
   if (!customerId && (await customerAuthV2ForTenantId(c.container, tenantId ?? c.tenantId))) throw new FouladError("unauthenticated", "Sign in to book", { reason: "sign_in_required" })
 }
 
-/** Creates a temporary hold (or replays an idempotent request). Returns the booking and, for guests, a one-time access token. */
+/** Creates a temporary hold (or replays an idempotent request). Returns the booking and, for a legacy online guest (flag off), a one-time access token. */
 export async function createHold(c: Ctx, inp: HoldInput) {
-  // D15 (flag on): a hold made on an online channel belongs to a signed-in customer. Staff holds for a caller or walk-in keep their guest details.
+  // D15 (flag on): a hold made on an online channel belongs to a signed-in customer.
   if (ONLINE_BOOKING_CHANNELS.includes(inp.channel)) await assertOnlineCustomer(c, c.tenantId, inp.customerId)
+  // Owner decision 2026-12-04: a hold made from the merchant side (app, API credential, AI connection, any other non-online channel) names a customer
+  // already linked to this business, and never carries free-text guest details. The last stop for any caller; the capability resolves the customer first.
+  // Moving an existing booking (excludeBookingId) carries its identity over unchanged: it creates no new booking identity.
+  else if (!inp.excludeBookingId) {
+    if (inp.guest || !inp.customerId || !(await isLinkedCustomer(c.container, c.tenantId, inp.customerId))) throw customerIdentificationRequired()
+  }
   const svc = c.container.resolve(BOOKING_MODULE)
   const knex = c.container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   if (inp.idempotencyKey) {
@@ -214,12 +221,14 @@ export async function startPayment(c: Ctx, booking: any, providerId: string, ten
  * Confirms a hold. For deposit/full bookings the payment session is authorized and captured server-side;
  * a browser redirect is never taken as proof of payment.
  */
-export async function confirmHold(c: Ctx, bookingId: string, actor: string, o: { acceptPolicy?: boolean; skipPayment?: boolean; online?: boolean } = {}) {
+export async function confirmHold(c: Ctx, bookingId: string, actor: string, o: { acceptPolicy?: boolean; skipPayment?: boolean; online?: boolean; staff?: boolean } = {}) {
   const svc = c.container.resolve(BOOKING_MODULE)
   const [b] = await svc.listBookings({ id: bookingId, tenant_id: c.tenantId }, { take: 1 })
   if (!b) throw new FouladError("not_found", "Booking not found")
   // D15 (flag on): the shopper's own confirmation (online: true, set by the store route) needs a booking that belongs to a signed-in customer, also when no money is due.
   if (o.online) await assertOnlineCustomer(c, b.tenant_id, b.customer_id)
+  // Merchant-side confirmation (staff: true, set by bookings.confirm): the booking must belong to a customer linked to this business.
+  if (o.staff && (!b.customer_id || !(await isLinkedCustomer(c.container, c.tenantId, b.customer_id)))) throw customerIdentificationRequired()
   if (b.status !== "hold") throw new FouladError("conflict", `Booking is ${b.status}`)
   if (b.hold_expires_at && new Date(b.hold_expires_at) < new Date()) {
     await transition(c, b.id, "expired", "system:hold-expiry")

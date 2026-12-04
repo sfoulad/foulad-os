@@ -94,7 +94,7 @@ describe("engine: the last stop for any caller", () => {
 describe("engine: online holds and confirmations need a customer (owner 2026-12-04), free bookings included", () => {
   const hold = (channel: string, customerId: string | null) => ({ serviceId: "svc_1", startsAt: new Date("2027-01-01T10:00:00Z"), channel, customerId, guest: customerId ? undefined : { name: "Sam" } })
   const spyContainer = () => { const resolved: string[] = []; return { resolved, c: { tenantId: "ten_1", container: { resolve: (k: string) => { resolved.push(k); throw new Error(`stop:${k}`) } } } } }
-  it("flag on: a website or marketplace hold with no customer is refused before any booking work; staff channels keep the offline path", async () => {
+  it("flag on: a website or marketplace hold with no customer is refused before any booking work; staff channels need an identified linked customer (no guest path)", async () => {
     process.env[FLAG] = "1"
     for (const channel of ["website", "marketplace"]) {
       const { c, resolved } = spyContainer()
@@ -102,8 +102,10 @@ describe("engine: online holds and confirmations need a customer (owner 2026-12-
       expect(resolved).toEqual([])
     }
     for (const channel of ["app", "mcp", "api"]) {
-      const { c } = spyContainer()
-      await expect(createHold(c as any, hold(channel, null) as any)).rejects.toThrow(/^stop:/) // got past the sign-in rule, into the booking work
+      const { c, resolved } = spyContainer()
+      // Owner decision 2026-12-04: not the sign-in rule (it is for shoppers) but the staff rule, which has no guest path for any channel.
+      await expect(createHold(c as any, hold(channel, null) as any)).rejects.toMatchObject({ code: "conflict", details: { reason: "customer_identification_required" } })
+      expect(resolved).toEqual([])
     }
   })
   it("flag on: an online hold with a customer is not refused by the sign-in rule", async () => {
