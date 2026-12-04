@@ -1,3 +1,4 @@
+import fs from "node:fs"
 // Signed-in QA customer for the acceptance suites (D15, SEDRA_CUSTOMER_AUTH_V2=qa).
 //
 // On businesses flagged settings.test_business (qa-shop, qa-market) Core refuses guest checkout (payment-session creation and
@@ -58,8 +59,8 @@ export class QaCaptchaRejectedError extends Error {
 export class QaAppCheckRequiredError extends Error {
   constructor(phone, reason) {
     super(`Core refused the QA test-number sign-in for ${maskPhone(phone)} at phone/start: reason ${reason}. The suite sends no App Check token. `
-      + "Core exempts a fictional test number from App Check only in qa mode (SEDRA_CUSTOMER_AUTH_V2=qa); with SEDRA_CUSTOMER_AUTH_V2=1 the exemption is off, "
-      + "so this sign-in cannot work until Core allows it for a test number on a test business (or the target runs in qa mode). Not retried.")
+      + "Core exempts a configured fictional test number from App Check only in a QA context (a flagged test business's publishable key or a signed QA link), "
+      + "with SEDRA_CUSTOMER_AUTH_V2=qa or =1. Check that the key is a test business's and the number is configured. Not retried.")
     this.name = "QaAppCheckRequiredError"
     this.reason = reason
   }
@@ -110,9 +111,47 @@ export function qaPhoneFromEnv(env = process.env, slot = 1) {
  *   POST /sedra/customer/auth/phone/verify { verification_id, code }                                    -> { token, customer_id, ... }
  * The publishable key (a test business's) puts the request in the QA context, where phone sign-in is open for test numbers only.
  */
-export async function signInQaCustomer({ base, publishableKey, env = process.env, slot = 1 } = {}) {
+/**
+ * Session cache (QA_SESSION_CACHE): Core limits sign-ins per number (per_phone_hour, per_phone_day), test numbers included. When the
+ * variable names a file path, the first sign-in of a run is written to `<path>.slot<N>.json` (mode 600) and later calls, from this
+ * suite or another suite of the same run, reuse it while GET /store/customers/me still accepts the token. `fresh: true` always
+ * signs in anew (and replaces the cached session), e.g. after the account was deleted. Without the variable nothing is cached.
+ */
+function cacheFile(env, slot) {
+  const p = env.QA_SESSION_CACHE
+  return p ? `${p}.slot${slot}.json` : null
+}
+function readCachedSession(env, slot) {
+  const f = cacheFile(env, slot)
+  if (!f || !fs.existsSync(f)) return null
+  try {
+    const s = JSON.parse(fs.readFileSync(f, "utf8"))
+    return typeof s?.token === "string" && typeof s?.customer_id === "string" ? s : null
+  } catch { return null }
+}
+function writeCachedSession(env, slot, session) {
+  const f = cacheFile(env, slot)
+  if (!f) return
+  fs.writeFileSync(f, JSON.stringify(session), { mode: 0o600 })
+  fs.chmodSync(f, 0o600)
+}
+/** Forgets the cached session of a slot (call after deleting that account). */
+export function clearQaSessionCache({ env = process.env, slot = 1 } = {}) {
+  const f = cacheFile(env, slot)
+  if (f && fs.existsSync(f)) fs.rmSync(f)
+}
+
+export async function signInQaCustomer({ base, publishableKey, env = process.env, slot = 1, fresh = false } = {}) {
   if (!base) throw new QaCustomerConfigError("signInQaCustomer: base is required")
   if (!publishableKey) throw new QaCustomerConfigError("signInQaCustomer: publishableKey is required (a test business's key puts the request in the QA context)")
+  if (!fresh) {
+    const cached = readCachedSession(env, slot)
+    if (cached) {
+      const me = await call(base, "GET", "/store/customers/me", { token: cached.token, pk: publishableKey })
+      if (me.status === 200 && me.json?.customer?.id === cached.customer_id) return { token: cached.token, customer_id: cached.customer_id }
+      clearQaSessionCache({ env, slot })
+    }
+  }
   const { phone, code } = qaPhoneFromEnv(env, slot)
   const start = await call(base, "POST", "/sedra/customer/auth/phone/start", {
     pk: publishableKey,
@@ -131,6 +170,7 @@ export async function signInQaCustomer({ base, publishableKey, env = process.env
     // orphan the QA account); the reason is enough for the operator.
     throw new QaCustomerSignInError("phone/verify", verify.status, verify.json?.error?.details?.reason, phone)
   }
+  writeCachedSession(env, slot, { token, customer_id: customerId })
   return { token, customer_id: customerId }
 }
 

@@ -109,7 +109,7 @@ test("app_check_required at phone/start: a specific error that says why, no retr
       await assert.rejects(() => signInQaCustomer({ base: s.base, publishableKey: PK, env: ENV }), (e) => {
         assert.ok(e instanceof QaAppCheckRequiredError)
         assert.equal(e.reason, reason)
-        assert.match(e.message, /qa mode/)
+        assert.match(e.message, /QA context/)
         assert.ok(!e.message.includes(PHONE) && !e.message.includes(CODE))
         return true
       })
@@ -135,4 +135,44 @@ test("checkoutSettingsMismatches: the prohibited-guest values pass, the old ones
   assert.match(old[2], /policy is "guest_allowed_until_v2"/)
   assert.equal(checkoutSettingsMismatches(undefined).length, 4)
   assert.equal(checkoutSettingsMismatches({ guest_checkout: false, sign_in_required: true, policy: "sign_in_required" }).length, 1, "an older Core without guest_checkout_prohibited is reported")
+})
+
+test("QA_SESSION_CACHE: one sign-in per run, reused while valid (mode 600); fresh signs in anew; an invalid cached token signs in anew", async () => {
+  const fs = await import("node:fs")
+  const os = await import("node:os")
+  const path = await import("node:path")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qa-cache-"))
+  const env = { ...ENV, QA_SESSION_CACHE: path.join(dir, "session") }
+  let n = 0
+  let valid = true
+  const s = await serve(({ url, headers }) => {
+    if (url === "/sedra/customer/auth/phone/start") return { status: 200, json: { verification_id: "pv_abcdefgh" } }
+    if (url === "/sedra/customer/auth/phone/verify") { n++; return { status: 200, json: { token: `tok${n}`, customer_id: "cus_1" } } }
+    if (url === "/store/customers/me") return valid && headers.authorization === `Bearer tok${n}` ? { status: 200, json: { customer: { id: "cus_1" } } } : { status: 401, json: {} }
+  })
+  const starts = () => s.calls.filter((c) => c.url === "/sedra/customer/auth/phone/start").length
+  try {
+    assert.deepEqual(await signInQaCustomer({ base: s.base, publishableKey: PK, env }), { token: "tok1", customer_id: "cus_1" })
+    assert.equal(fs.statSync(`${env.QA_SESSION_CACHE}.slot1.json`).mode & 0o777, 0o600)
+    assert.deepEqual(await signInQaCustomer({ base: s.base, publishableKey: PK, env }), { token: "tok1", customer_id: "cus_1" })
+    assert.equal(starts(), 1, "a valid cached session is reused without phone/start")
+    assert.deepEqual(await signInQaCustomer({ base: s.base, publishableKey: PK, env, fresh: true }), { token: "tok2", customer_id: "cus_1" })
+    assert.equal(starts(), 2)
+    valid = false
+    await signInQaCustomer({ base: s.base, publishableKey: PK, env }).catch(() => null)
+    assert.equal(starts(), 3, "an invalid cached token signs in anew")
+    assert.ok(!JSON.stringify(s.calls).includes("QA_SESSION_CACHE"))
+  } finally { await s.close(); fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test("without QA_SESSION_CACHE nothing is cached", async () => {
+  const s = await serve(({ url }) => {
+    if (url === "/sedra/customer/auth/phone/start") return { status: 200, json: { verification_id: "pv_abcdefgh" } }
+    if (url === "/sedra/customer/auth/phone/verify") return { status: 200, json: { token: "tok", customer_id: "cus_1" } }
+  })
+  try {
+    await signInQaCustomer({ base: s.base, publishableKey: PK, env: ENV })
+    await signInQaCustomer({ base: s.base, publishableKey: PK, env: ENV })
+    assert.equal(s.calls.filter((c) => c.url === "/sedra/customer/auth/phone/start").length, 2)
+  } finally { await s.close() }
 })

@@ -350,7 +350,7 @@ await check("data export and account deletion (orders stay with the store; signi
   assert(no.status === 400, "delete without confirmation")
   const del = await me(target.token, "/account/delete", { method: "POST", body: { confirm: "DELETE" } })
   assert(del.status === 200, `delete ${del.status} ${JSON.stringify(del.json).slice(0, 200)}`)
-  const fresh = D15 ? await signInQaCustomer({ base: BASE, publishableKey: PK, slot: ctx.B ? 2 : 1 }) : await emailSignIn(ctx.B.email)
+  const fresh = D15 ? await signInQaCustomer({ base: BASE, publishableKey: PK, slot: ctx.B ? 2 : 1, fresh: true }) : await emailSignIn(ctx.B.email)
   assert(fresh.customer_id !== target.customer_id, "deleted account came back")
 })
 
