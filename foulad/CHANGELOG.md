@@ -5,6 +5,30 @@
 - Core, owner decision 2026-12-03 ([ADR 0020](docs/adr/0020-single-sedra-theme.md), supersedes the multi-theme Theme Store direction): the Sedra theme is the single theme for new websites. A website may select `sedra` or keep the theme it already has; any other theme is refused with `409 conflict`, `details.reason: "theme_retired"` in `website.update_draft` / `POST website/draft` (`theme_id`), `website.preview_link` (`theme_id`), `website.apply_template` (`theme_id`, including `mode: "switch"`); `website.validate_draft` reports an issue with code `theme_retired` at `/theme_id`. A stale preview token that names a retired theme previews the draft instead. Nothing changes published websites; websites on another theme keep editing, previewing, scheduling and publishing on it, and rollback or restore of their own versions is not blocked.
 - Additive: every theme in `website.themes.list` and `website.themes.get` gains `selectable` (Sedra and the website's current theme) and `retired` (every theme other than Sedra). No theme is removed from the list. MCP and capability descriptions now tell assistants that new websites use the Sedra theme. Docs now point to the ADR instead of restating the policy.
 
+## Unreleased (guest checkout audit for the platform admin)
+
+- Core (owner G1, 2026-12-03): `GET /sedra/app/admin/checkout/guest-audit` (super admin) and the platform-only capability
+  `platform.guest_checkout_audit` (Sedra app channel only, never AI connections; ADR 0015). Read-only. Lists the production
+  businesses that explicitly allow guest checkout (`settings.checkout.guest_checkout = true`; they keep it under customer
+  authentication v2), with `checked` (production businesses; QA and test businesses excluded), `count`,
+  `sign_in_required_explicitly`, `platform_default`, `customer_auth_v2` and `generated_at`. Each item: `id`, `handle`,
+  `name`, `status` (the business status). `truncated` is true when there are more businesses than one read covers.
+- Web admin (api.sedra.one/app, Sedra page): a **Guest checkout** tab shows the same report from
+  `GET /admin/foulad/checkout/guest-audit` (admin user session, platform administrators only, server-checked; same
+  function as the app endpoint). Merchants, API clients and AI connections are refused.
+
+## Unreleased (storefront: official Google and Apple buttons and the checkout sign-in page)
+
+- Storefront, customer authentication v2 (owner, 2026-12-03). **One sign-in component everywhere.** The store's `/account/login`, the central `sedra.one/account/signin` (and the alternates under its mobile number page) and the new checkout sign-in page all render the same `SignInPanel`: the mobile number first (only when Core reports it operational), then Google, then Apple. The "Sedra account" button and any password entry are gone from this experience; a small line, "Had an account with an email and password? Recover it", leads to the guarded `sedra.one/account/earlier` page where an earlier account is connected after signing in with a new method.
+- **Official buttons.** Google appears with Google's own web branding (the four-colour "G", white on light and #131314 on dark, Roboto) and Apple as the Sign in with Apple button (black on light, white on dark). They are drawn inline: no image, font or script is loaded. They also replace the old text-glyph buttons on the earlier (flag off) login page; its other entries and behaviour are unchanged. English and Arabic (right-to-left, logos never mirrored), mobile and desktop, light, dark and system appearance.
+- **Checkout sign-in page.** A signed-out shopper who selects checkout now sees a dedicated sign-in page before being asked for any customer, delivery or payment detail, with every method Core reports operational. **Continue as guest** appears only when the merchant explicitly permits guest checkout (it opens `/checkout/guest`, which sets a one-hour cookie that only chooses the screen; Core still enforces the policy at completion). After signing in the shopper returns to checkout with the cart kept and saved details and addresses prefilled; a signed-in shopper goes straight to checkout. The earlier inline sign-in block above the details form is removed. With customer authentication v2 off, checkout is unchanged.
+
+## Unreleased (storefront: the sign-in restart stops when the browser keeps no store cookies)
+
+- Storefront (Mac Guardian S1 on #205): the one automatic restart from `/account/sso` goes to `/account/via/sedra?retry=1`;
+  if the restart marker did not come back (the browser keeps the central session but not the store's cookies), the store
+  shows the sign-in page at once instead of redirecting until the browser's limit.
+
 ## Unreleased (phone verification: never offered to an app build that cannot do it)
 
 - Core, `GET /sedra/app/me/phone`: `providers` is `[]` for a request without `X-Sedra-Client`, or from iOS before Build 18
