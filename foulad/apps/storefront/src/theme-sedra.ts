@@ -191,7 +191,17 @@ const PAGES = `.ds-sedra h1{font-size:clamp(28px,6vw,44px)}
 .ds-sedra .coming-soon h1{font-size:clamp(32px,7vw,52px)}
 .ds-sedra footer.site{margin-top:calc(var(--space-section)*.6);border-top:1px solid var(--hairline);padding:20px 0 24px;color:var(--muted);font-size:14px;background:var(--wash)}
 .ds-sedra footer.site .foot-col a{color:var(--text);font-weight:500;text-decoration:none}.ds-sedra footer.site .foot-col a:hover{text-decoration:underline}.ds-sedra .foot-col h2{font-family:var(--font);font-size:13px;font-weight:600;letter-spacing:0}.ds-sedra .foot-base{border-top-color:var(--hairline)}
-.ds-sedra .footer-site{gap:0;margin-bottom:8px}.ds-sedra .foot-col .seller-identity{margin:0 0 2px}.ds-sedra .verified-badge{font-size:13px;margin:0 0 6px}`
+.ds-sedra .footer-site{gap:0;margin-bottom:8px}
+.ds-sedra .fc-groups{display:grid}.ds-sedra .fc-acc{border-bottom:1px solid var(--hairline)}
+.ds-sedra .fc-acc>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;min-height:52px;color:var(--text);font-size:15px;font-weight:600;cursor:pointer}.ds-sedra .fc-acc>summary::-webkit-details-marker{display:none}
+.ds-sedra .fc-acc>summary::after{content:"";flex:none;width:7px;height:7px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(45deg);margin-top:-4px;transition:transform .2s var(--ease)}.ds-sedra .fc-acc[open]>summary::after{transform:rotate(225deg);margin-top:4px}
+.ds-sedra .fc-acc ul{list-style:none;margin:-4px 0 12px;padding:0}.ds-sedra footer.site .fc-acc a{display:flex;align-items:center;min-height:40px;color:var(--muted);font-weight:400;font-size:15px;text-decoration:none}.ds-sedra footer.site .fc-acc a:hover{color:var(--text)}
+.ds-sedra .fc-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:18px 0 14px}
+.ds-sedra .fc-contact{display:flex;gap:10px;margin:0;padding:0}.ds-sedra footer.site .fc-contact a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;min-width:44px;border-radius:999px;background:var(--bg);border:1px solid var(--hairline);color:var(--text);transition:background .15s}.ds-sedra footer.site .fc-contact a:hover{background:var(--surface)}
+.ds-sedra .fc-social{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:0}.ds-sedra footer.site .fc-social a{color:var(--text);font-size:14px;font-weight:500;text-decoration:none}
+.ds-sedra .fc-legal{color:var(--muted);font-size:12px;line-height:1.5}.ds-sedra footer.site .foot-base{font-size:12px;gap:2px 12px}.ds-sedra footer.site .foot-base .small{font-size:12px}.ds-sedra .fc-legal p{margin:0;font-size:12px}.ds-sedra .fc-legal .verified-badge{margin:6px 0 0}
+@media (min-width:760px){.ds-sedra .fc-groups{grid-template-columns:repeat(3,minmax(0,1fr));gap:0 32px;border-top:0}.ds-sedra .fc-acc{border-bottom:0}.ds-sedra .fc-acc>summary{min-height:40px;font-size:13px}
+@supports selector(::details-content){.ds-sedra .fc-acc::details-content{content-visibility:visible;display:contents}.ds-sedra .fc-acc>summary{pointer-events:none}.ds-sedra .fc-acc>summary::after{display:none}}}.ds-sedra .foot-col .seller-identity{margin:0 0 2px}.ds-sedra .verified-badge{font-size:13px;margin:0 0 6px}`
 
 /** Glyphs (24 px, one shape each) used as CSS masks: product placeholders and empty states. Original drawings. */
 const GLYPHS: Record<string, string> = {
