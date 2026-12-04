@@ -63,6 +63,7 @@ html:has(> body.ds-sedra > .bar:not(.preview)){background:color-mix(in srgb,var(
 .ds-sedra .menu-panel{margin:0;padding:6px 16px 16px;background:var(--bg);border-bottom:1px solid var(--hairline);box-shadow:var(--shadow-lg);animation:ds-sheet .22s var(--ease) both}
 .ds-sedra .menu-panel a{min-height:52px;font-size:17px;font-weight:500;border-bottom:1px solid var(--hairline)}
 .ds-sedra .tabbar{background:color-mix(in srgb,var(--bg) 86%,transparent);-webkit-backdrop-filter:saturate(1.8) blur(18px);backdrop-filter:saturate(1.8) blur(18px);border-top:1px solid var(--hairline)}
+.ds-sedra{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}.ds-sedra .tabbar{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
 .ds-sedra .tabbar a{font-size:11px;font-weight:500;gap:3px;transition:color .15s}.ds-sedra .tabbar a.on{color:var(--text);font-weight:600}
 @keyframes ds-sheet{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
 @media (max-width:760px){.ds-sedra header.site .wrap.hdr{padding-inline:8px}.ds-sedra header.site .logo{padding-inline:6px}}`

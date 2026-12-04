@@ -316,7 +316,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
     <html lang={ctx.locale} dir={ctx.locale === "ar" ? "rtl" : "ltr"} data-theme={appearance}>
       <head>
         <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="viewport" content={r.design === "sedra" ? "width=device-width, initial-scale=1, viewport-fit=cover" : "width=device-width, initial-scale=1"} />
         <title>{fullTitle}</title>
         <meta name="description" content={metaDescription} />
         <meta property="og:title" content={fullTitle} />
