@@ -80,7 +80,8 @@ medusaIntegrationTestRunner({
         expect(before).toMatchObject({ theme_id: liveTheme, draft_theme_id: liveTheme, published_theme_id: liveTheme, theme_change_unpublished: false })
         const other = (THEMES as any[]).map((t) => t.id).find((id) => id !== liveTheme)
         const s0 = await getSite(c, ctx.t.id)
-        await updateDraft(c, ctx.t.id, s0.draft as any, other, draftRevision(s0.draft))
+        // ADR 0020: choosing another theme is closed, so this simulates an existing site whose draft theme differs from the live one.
+        await (c.resolve(WEBSITE_MODULE) as any).updateWebsites({ id: s0.id, theme_id: other })
         const switched = await status()
         // The draft's theme changed; customers still see the published one, and the switch counts as an unpublished change.
         expect(switched).toMatchObject({ theme_id: other, draft_theme_id: other, published_theme_id: liveTheme, theme_change_unpublished: true, draft_has_unpublished_changes: true })
