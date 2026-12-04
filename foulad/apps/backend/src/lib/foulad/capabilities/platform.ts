@@ -180,7 +180,7 @@ defineCapability({
 defineCapability({
   name: "platform.guest_checkout_audit",
   title: "Guest checkout audit",
-  description: "Production businesses that explicitly allow guest checkout (they keep it under customer authentication v2), with counts of those that require sign-in explicitly or follow the platform default. QA and test businesses are excluded. Platform-wide, read-only. Platform administrators only.",
+  description: "Transition audit for the guest checkout prohibition (owner decision 2026-12-04): production businesses whose stored guest_checkout setting is still true. Under customer authentication v2 that setting is ignored (every business requires sign-in); while the flag is off they still allow guests. Counts the businesses that require sign-in explicitly or follow the platform default. QA and test businesses are excluded. Platform-wide, read-only, never rewrites a setting. Platform administrators only.",
   action: "read",
   scope: "platform:read",
   minRole: "viewer",

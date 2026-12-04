@@ -1,7 +1,7 @@
 /**
  * The Sedra customer sign-in standard (owner, 2026-12-03; engineering standard in the sedra-storefronts skill): every storefront,
  * marketplace, custom domain and theme offers the same three methods, mobile number with a one-time code, Google and Apple,
- * at every sign-in and checkout entry point. Guest checkout only where the cart's checkout policy allows it, chosen on the dedicated sign-in page. A signed-in
+ * at every sign-in and checkout entry point. No guest checkout anywhere (prohibited, owner 2026-12-04). A signed-in
  * customer goes straight to checkout. One implementation for all themes (no per-theme sign-in code).
  * Offline: node --test test/signin-standard.test.mjs (Core is a fixture backend).
  */
@@ -62,40 +62,34 @@ test("checkout, sign-in required: a dedicated sign-in page with mobile number, G
   assert.match(res.html, /href="https:\/\/sedra\.one\/account\/earlier"/)
 })
 
-test("checkout, the merchant allows guests: the gate shows the methods and a Continue as guest button; the details form only after choosing guest", async () => {
+test("guest checkout is prohibited (owner 2026-12-04): even if a stale Core reported guests allowed, the gate offers no guest button, /checkout/guest is gone and a fos_guest cookie does nothing", async () => {
   const sf = await store({ guest: true })
   const res = await sf.get("/checkout", { cookie: "fos_cart=cart_1" })
-  assert.deepEqual(methodsIn(res.html), ["phone", "google", "apple", "guest"])
-  assert.match(res.html, /href="\/checkout\/guest"[^>]*>Continue as guest</)
+  assert.deepEqual(methodsIn(res.html), ["phone", "google", "apple"])
+  assert.doesNotMatch(res.html, /checkout\/guest|Continue as guest/i); assert.doesNotMatch(res.text, /guest/i)
   assert.equal(detailsForm(res.html), false)
   const g = await sf.get("/checkout/guest", { cookie: "fos_cart=cart_1" })
-  assert.equal(g.status, 303); assert.equal(g.location, "/checkout")
-  const set = g.headers.getSetCookie().find((c) => c.startsWith("fos_guest="))
-  assert.match(set, /^fos_guest=cart_1;/); assert.match(set, /HttpOnly/i); assert.match(set, /Secure/i); assert.match(set, /SameSite=Lax/i); assert.match(set, /Path=\//); assert.match(set, /Max-Age=3600/)
+  assert.equal(g.status, 404); assert.ok(!g.headers.getSetCookie().some((c) => c.startsWith("fos_guest=")))
+  // The old cookie (set by a previous release) no longer opens the details form.
   const after = await sf.get("/checkout", { cookie: "fos_cart=cart_1; fos_guest=cart_1" })
-  assert.equal(detailsForm(after.html), true)
-  assert.deepEqual(methodsIn(after.html), [])
-  assert.match(after.html, /href="\/account\/login\?next=%2Fcheckout"/)
-  // A guest cookie for another cart does nothing.
-  const other = await sf.get("/checkout", { cookie: "fos_cart=cart_1; fos_guest=cart_9" })
-  assert.equal(detailsForm(other.html), false)
+  assert.equal(detailsForm(after.html), false); assert.deepEqual(methodsIn(after.html), ["phone", "google", "apple"])
 })
 
-test("guest checkout is never offered when the merchant requires sign-in: no guest button and /checkout/guest sets no cookie", async () => {
+test("checkout, sign-in required: /checkout/guest does not exist and sets no cookie", async () => {
   const sf = await store({ guest: false })
   const g = await sf.get("/checkout/guest", { cookie: "fos_cart=cart_1" })
-  assert.equal(g.status, 303); assert.equal(g.location, "/checkout")
+  assert.equal(g.status, 404)
   assert.ok(!g.headers.getSetCookie().some((c) => c.startsWith("fos_guest=")))
   const res = await sf.get("/checkout", { cookie: "fos_cart=cart_1; fos_guest=cart_1" })
   assert.equal(detailsForm(res.html), false); assert.doesNotMatch(res.html, /checkout\/guest/)
 })
 
 test("checkout in Arabic: the same three methods, translated, right-to-left", async () => {
-  const sf = await store({ guest: true })
+  const sf = await store()
   const res = await sf.get("/checkout", { cookie: "fos_cart=cart_1", lang: "ar" })
-  assert.deepEqual(methodsIn(res.html), ["phone", "google", "apple", "guest"])
+  assert.deepEqual(methodsIn(res.html), ["phone", "google", "apple"])
   assert.match(res.html, /dir="rtl"/)
-  assert.match(res.text, /المتابعة برقم الهاتف المحمول/); assert.match(res.text, /المتابعة باستخدام Google/); assert.match(res.text, /المتابعة باستخدام Apple/); assert.match(res.text, /المتابعة كضيف/)
+  assert.match(res.text, /المتابعة برقم الهاتف المحمول/); assert.match(res.text, /المتابعة باستخدام Google/); assert.match(res.text, /المتابعة باستخدام Apple/); assert.doesNotMatch(res.text, /كضيف/)
   assert.match(res.text, /هل كان لديك حساب ببريد إلكتروني وكلمة مرور؟/); assert.match(res.text, /استعده/)
 })
 
@@ -149,7 +143,7 @@ test("v2 off: checkout shows no sign-in gate (details form as before) and the le
   assert.equal(detailsForm(co.html), true); assert.doesNotMatch(co.html, /si-panel|checkout\/guest/)
   assert.match(co.html, /href="\/account\/login\?next=%2Fcheckout"/)
   const g = await sf.get("/checkout/guest", { cookie: "fos_cart=cart_1" })
-  assert.equal(g.status, 303); assert.ok(!g.headers.getSetCookie().some((c) => c.startsWith("fos_guest=")))
+  assert.equal(g.status, 404); assert.ok(!g.headers.getSetCookie().some((c) => c.startsWith("fos_guest=")))
   const res = await sf.get("/account/login")
   assert.equal(res.status, 200)
   assert.deepEqual(methodsIn(res.html), ["apple", "google"]) // legacy order unchanged

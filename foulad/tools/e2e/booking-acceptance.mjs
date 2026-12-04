@@ -3,7 +3,7 @@
  * Sedra Bookings acceptance suite (WRITES demo data; local by default).
  *   BASE_URL=http://localhost:9000 SECRETS=../../apps/backend/.seed-secrets.json DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node booking-acceptance.mjs
  * Uses the QA Shop test business (never a real merchant). Creates its own location, staff, resources and services per run.
- * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): when the server reports customer_auth_v2 for qa-shop, a guest may still HOLD a slot but cannot
+ * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): when the server reports customer_auth_v2 for qa-shop, a guest cannot hold a slot online (the staff bookings.hold below is the offline path) and cannot
  * pay or confirm a deposit booking (401 sign_in_required); the hold then follows a signed-in QA customer (Firebase test number),
  * who pays, confirms, reschedules and cancels it. That needs
  *   QA_PHONE_NUMBER (e.g. +16505550102; fallback +16505550103) and QA_PHONE_CODE (its code from the Firebase console;

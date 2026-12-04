@@ -3,8 +3,8 @@
  * authentication v2 on (Core announces it); with it off the earlier pages are untouched.
  * Standard: skills v1.14.0 commerce experience (one short step, return to the same cart, errors in plain words, RTL, no dark patterns).
  * - ONE shared SignInPanel (store login, central hub, checkout gate): mobile number first (only when Core reports it operational), then the official
- *   Google and Apple buttons as equal alternatives; no email, no password entry, no "Sedra account" button. "Continue as guest" only where the merchant
- *   explicitly permits it (checkout gate). A small recovery link leads to the guarded claim page for an earlier email and password account.
+ *   Google and Apple buttons as equal alternatives; no email, no password entry, no "Sedra account" button. No guest entry (guest checkout is prohibited,
+ *   owner 2026-12-04). A small recovery link leads to the guarded claim page for an earlier email and password account.
  * - GoogleButton / AppleButton follow the official Google Identity and Sign in with Apple web branding, drawn inline (no external image, script or font).
  * - International numbers: a country selector that opens on the merchant's country; the number is typed in its national form or with +.
  * - The code field is `autocomplete="one-time-code"` (iOS/Android keyboard suggestions) with `inputmode="numeric"`; WebOTP and the resend
@@ -20,7 +20,7 @@ import type { Locale } from "./i18n"
 export const V2_EN = {
   title: "Sign in to continue", subtitle: "Use your mobile number. We will text you a one-time code.",
   phone_title: "Mobile number", country: "Country", number: "Mobile number", number_hint: "International numbers are welcome. Choose the country, then type your number.",
-  send_code: "Send code", or_with: "or continue with", phone_continue: "Continue with mobile number", or_sep: "or", guest: "Continue as guest", recover_q: "Had an account with an email and password?", recover_link: "Recover it", apple: "Continue with Apple", google: "Continue with Google",
+  send_code: "Send code", or_with: "or continue with", phone_continue: "Continue with mobile number", or_sep: "or", recover_q: "Had an account with an email and password?", recover_link: "Recover it", apple: "Continue with Apple", google: "Continue with Google",
   cart_kept: "Your cart is saved. You will come back to it right after you sign in.",
   code_title: "Enter the code", code_sent: "We sent a 6-digit code by text message to", wrong_number: "Wrong number?", code_label: "6-digit code", confirm: "Confirm",
   resend_wait: "Send a new code in {n} s", resend_now: "Send a new code", new_account: "Start a new account with this number",
@@ -37,6 +37,7 @@ export const V2_EN = {
   // Claiming an earlier account (D15 slice 4)
   claim_title: "Claim your earlier account", claim_help: "Had an account with an email address and a password, or earlier orders? Prove the old account and we will connect it to your sign-in. Your orders and history stay.",
   claim_email: "Email of the earlier account", claim_password: "Password of the earlier account", claim_code: "Code we emailed you", claim_submit: "Connect my earlier account",
+  claim_found: "We found an earlier account with this email. Recover it to see your previous orders.", claim_skip: "Continue without recovering it",
   claim_send_code: "Email me a code instead", claim_sent: "If an account uses that email, we sent a code to it.", claim_done: "Your earlier account is connected. Your orders are here.",
   e_claim_proof: "We could not verify that account. Check the details and try again.", e_claim_support: "This account already has orders of its own, so it cannot be connected automatically. Contact support.",
   e_claim_method: "The earlier account already has a sign-in method of this kind.", e_claim_recent: "For your security, sign in again, then connect the account within 10 minutes.", e_claim_na: "Connecting an earlier account is not available.", e_claim_locked: "Too many attempts for this account. Try again tomorrow.", e_claim_unproven: "That account's email was never verified, so an emailed code cannot connect it. Use its password, or contact support.",
@@ -47,7 +48,7 @@ export const V2_EN = {
 export const V2_AR: typeof V2_EN = {
   title: "سجّل الدخول للمتابعة", subtitle: "استخدم رقم هاتفك المحمول. سنرسل إليك رمزًا لمرة واحدة في رسالة نصية.",
   phone_title: "رقم الهاتف المحمول", country: "الدولة", number: "رقم الهاتف المحمول", number_hint: "الأرقام الدولية مرحّب بها. اختر الدولة ثم اكتب رقمك.",
-  send_code: "أرسل الرمز", or_with: "أو تابع باستخدام", phone_continue: "المتابعة برقم الهاتف المحمول", or_sep: "أو", guest: "المتابعة كضيف", recover_q: "هل كان لديك حساب ببريد إلكتروني وكلمة مرور؟", recover_link: "استعده", apple: "المتابعة باستخدام Apple", google: "المتابعة باستخدام Google",
+  send_code: "أرسل الرمز", or_with: "أو تابع باستخدام", phone_continue: "المتابعة برقم الهاتف المحمول", or_sep: "أو", recover_q: "هل كان لديك حساب ببريد إلكتروني وكلمة مرور؟", recover_link: "استعده", apple: "المتابعة باستخدام Apple", google: "المتابعة باستخدام Google",
   cart_kept: "سلتك محفوظة. ستعود إليها مباشرة بعد تسجيل الدخول.",
   code_title: "أدخل الرمز", code_sent: "أرسلنا رمزًا من 6 أرقام في رسالة نصية إلى", wrong_number: "الرقم غير صحيح؟", code_label: "الرمز المكوّن من 6 أرقام", confirm: "تأكيد",
   resend_wait: "أرسل رمزًا جديدًا بعد {n} ثانية", resend_now: "أرسل رمزًا جديدًا", new_account: "ابدأ حسابًا جديدًا بهذا الرقم",
@@ -63,6 +64,7 @@ export const V2_AR: typeof V2_EN = {
   no_methods: "تسجيل الدخول غير متاح الآن. يرجى المحاولة لاحقًا.",
   claim_title: "استعد حسابك السابق", claim_help: "هل كان لديك حساب ببريد إلكتروني وكلمة مرور، أو طلبات سابقة؟ أثبت ملكيتك للحساب القديم وسنربطه بطريقة دخولك. تبقى طلباتك وسجلك كما هي.",
   claim_email: "البريد الإلكتروني للحساب السابق", claim_password: "كلمة مرور الحساب السابق", claim_code: "الرمز الذي أرسلناه إلى بريدك", claim_submit: "اربط حسابي السابق",
+  claim_found: "وجدنا حسابًا سابقًا بهذا البريد الإلكتروني. استعده لترى طلباتك السابقة.", claim_skip: "المتابعة دون استعادته",
   claim_send_code: "أرسل إليّ رمزًا بالبريد بدلًا من ذلك", claim_sent: "إذا كان هناك حساب بهذا البريد، فقد أرسلنا إليه رمزًا.", claim_done: "تم ربط حسابك السابق. طلباتك هنا.",
   e_claim_proof: "تعذّر التحقق من ذلك الحساب. تحقق من البيانات وحاول مرة أخرى.", e_claim_support: "لهذا الحساب طلبات خاصة به، لذلك لا يمكن ربطه تلقائيًا. تواصل مع الدعم.",
   e_claim_method: "الحساب السابق لديه بالفعل طريقة دخول من هذا النوع.", e_claim_recent: "لحمايتك، سجّل الدخول مرة أخرى ثم اربط الحساب خلال 10 دقائق.", e_claim_na: "ربط حساب سابق غير متاح.", e_claim_locked: "محاولات كثيرة لهذا الحساب. حاول مرة أخرى غدًا.", e_claim_unproven: "لم يُتحقق من البريد الإلكتروني لذلك الحساب، لذا لا يمكن ربطه برمز بريدي. استخدم كلمة مروره أو تواصل مع الدعم.",
@@ -197,10 +199,10 @@ export const PhoneEntry: FC<{ t: V2T; locale: Locale | string; countries: Countr
 /**
  * THE sign-in component (owner, 2026-12-03): the store's /account/login, the central sedra.one/account/signin and the dedicated checkout
  * sign-in page all render this, so every storefront shows the same methods in the same order: mobile number (primary), Google, Apple.
- * `methods` holds hrefs; an absent method is not offered. `guestHref` is passed only where the merchant explicitly permits guest checkout.
+ * `methods` holds hrefs; an absent method is not offered. There is no guest entry: guest checkout is prohibited (owner 2026-12-04).
  * No "Sedra account" button and no password entry here; `recoveryHref` leads to the guarded claim page for an earlier email and password account.
  */
-export const SignInPanel: FC<{ t: V2T; heading?: "h1" | "h2"; methods: { phone?: string; google?: string; apple?: string }; guestHref?: string; cartKept?: boolean; error?: string | null; recoveryHref?: string; terms: string; privacy: string }> = (p) => {
+export const SignInPanel: FC<{ t: V2T; heading?: "h1" | "h2"; methods: { phone?: string; google?: string; apple?: string }; cartKept?: boolean; error?: string | null; recoveryHref?: string; terms: string; privacy: string }> = (p) => {
   const H = p.heading ?? "h1", m = p.methods, any = !!(m.phone || m.google || m.apple)
   return (
     <div class="si si-panel"><div class="si-card">
@@ -211,8 +213,7 @@ export const SignInPanel: FC<{ t: V2T; heading?: "h1" | "h2"; methods: { phone?:
       {m.phone ? <a class="btn" data-method="phone" href={m.phone}>{p.t.phone_continue}</a> : null}
       {m.google ? <GoogleButton href={m.google} label={p.t.google} /> : null}
       {m.apple ? <AppleButton href={m.apple} label={p.t.apple} /> : null}
-      {!any && !p.guestHref ? <p class="hint">{p.t.no_methods}</p> : null}
-      {p.guestHref ? <><div class="or" role="separator">{p.t.or_sep}</div><a class="btn alt" data-method="guest" href={p.guestHref}>{p.t.guest}</a></> : null}
+      {!any ? <p class="hint">{p.t.no_methods}</p> : null}
       {p.recoveryHref ? <Recovery t={p.t} href={p.recoveryHref} /> : null}
       <Legal t={p.t} terms={p.terms} privacy={p.privacy} phone={!!m.phone} />
     </div></div>

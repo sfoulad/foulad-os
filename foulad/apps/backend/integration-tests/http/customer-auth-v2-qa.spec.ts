@@ -135,10 +135,10 @@ medusaIntegrationTestRunner({
     describe("the other switch values", () => {
       it('"1" still applies D15 to every business; unset and "0" change nothing', async () => {
         process.env[FLAG] = "1"
-        // D15 applies to every business: one with no checkout setting requires sign-in; the real business that explicitly set
-        // guest_checkout=true keeps its guests (the merchant's choice wins, owner 2026-12-03).
+        // D15 applies to every business: guest checkout is prohibited (owner 2026-12-04), so the real business that stored
+        // guest_checkout=true is refused too (its stored setting is ignored).
         expect((await api.post(`/store/carts/${testCart}/complete`, {}, keyed(test))).status).toBe(401)
-        expect((await api.post(`/store/carts/${realCart}/complete`, {}, keyed(real))).data?.code).not.toBe("sign_in_required")
+        expect((await api.post(`/store/carts/${realCart}/complete`, {}, keyed(real))).status).toBe(401)
         for (const off of [undefined, "0"]) {
           if (off === undefined) delete process.env[FLAG]; else process.env[FLAG] = off
           const r = await api.post(`/store/carts/${testCart}/complete`, {}, keyed(test))
