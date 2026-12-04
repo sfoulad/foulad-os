@@ -208,7 +208,7 @@ describe("DNS instructions", () => {
   ] as const)("%s has provider-specific records and root-domain steps in both languages", (p, recordsRe, rootRe) => {
     const i = buildInstructions(d(), { id: p, detected: true })
     expect(i.dns_provider).toMatchObject({ id: p, detected: true })
-    expect(i.steps.en.join(" ")).toMatch(recordsRe === /DNS/ ? /DNS/ : p === "cloudflare" ? /orange-to-orange/i : recordsRe)
+    expect(i.steps.en.join(" ")).toMatch(recordsRe)
     expect(i.root_domain!.steps.en.join(" ")).toMatch(rootRe)
     expect(i.root_domain!.steps.ar.length).toBeGreaterThan(0)
     expect(/[؀-ۿ]/.test(i.root_domain!.steps.ar.join(" "))).toBe(true)
