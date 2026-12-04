@@ -1,56 +1,55 @@
-# Contract: staff-assisted bookings need an identified customer (2026-12-04)
+# Contract: staff-assisted bookings, interim rules (2026-12-04, option A)
 
 Owner decision 2026-12-04: "For staff-assisted bookings, require an identified customer linked to the business. Do not introduce an
-alternative guest checkout path through API credentials." Decision record: ADR 0019, offline amendment, point 6.
+alternative guest checkout path through API credentials." Option A, approved: "Enforce the interim restrictions immediately, following
+Guardian's security conditions. For the next Apple build, implement the centralized customer picker and controlled walk-in process.
+Staff-assisted transactions must not become a workaround for the permanent prohibition of online guest checkout."
+Decision record: ADR 0019, offline amendment, point 6.
 
-Schema changes are additive and the compat suite stays green (`tools/e2e/compat-check.mjs` records responses; the MCP tool baseline
-only gains optional properties). What changes is which VALUES Core accepts. It applies to every actor on the merchant side (the Sedra
-app, API credentials, AI connections and MCP), whether or not `SEDRA_CUSTOMER_AUTH_V2` is on: it is a rule about merchant-side
-bookings, not a flag-gated shopper rule.
+Schema changes are additive and the compat suite stays green (`tools/e2e/compat-check.mjs`; the MCP tool baseline only gains the optional
+`contact` on `bookings_hold`). What changes is which VALUES Core accepts, per actor. It applies whether or not `SEDRA_CUSTOMER_AUTH_V2`
+is on. Existing Sedra app builds keep working: the shipped app sends `guest { name, phone? / email? }` and that is accepted for signed-in
+staff.
 
-## What the app, API credentials and AI assistants must send
+## By actor
 
-| Capability | Input change | Behaviour |
+| Actor | `bookings.hold` input | Result |
 | --- | --- | --- |
-| `bookings.hold` (`POST /sedra/app/invoke/bookings.hold`, `/sedra/agent/invoke/...`, MCP `bookings_hold`) | Adds optional `contact { name?, email?, phone? }`. `customer_id` is unchanged but now must be a customer already linked to the business. `guest` stays in the schema (deprecated). One of `customer_id` or `contact` must identify a linked customer; the schema does not enforce it (the response does, below). The old schema refinement "customer_id or guest is required" is gone, so the missing case now answers with the reason instead of a schema error. | Held for the identified customer; the booking carries `customer_id` and no guest. |
-| `bookings.confirm` (MCP `bookings_confirm`) | Adds optional `customer_id`, `contact` and the deprecated `guest`. Nothing new is required for a booking that already has a linked customer. | A hold that has no customer (made before this rule) needs `customer_id` or `contact` to be confirmed; the customer is attached with a compare-and-set. A booking that already has a customer is never moved to another. |
-| `bookings.reschedule`, `bookings.assign` | None. | Moving an existing booking carries its identity over unchanged (a legacy guest booking can still be moved, it creates no new guest identity). |
-| Store booking routes (hold, confirm, payment, reschedule, cancel) | None. | Unchanged from the sign-in rule (`sign_in_required`). |
+| API credential, AI connection, device | `customer_id` of a customer already linked to the business | Held for that customer. |
+| same | `customer_id` unknown, unlinked, or missing | 409 `conflict`, `customer_identification_required` |
+| same | `contact` or `guest` (any content) | 403 `forbidden`, `staff_only` (no contact fallback) |
+| Signed-in staff (user actor, operator or higher) | `customer_id` of a linked customer | Held for that customer. |
+| same | `contact { name?, email?, phone? }`, or its deprecated alias `guest { name, email?, phone? }` (the shipped app) | A phone or an email is required (`staff_identification_required`, 400). A VERIFIED contact of a customer already linked to this business links the booking to them (`identity: "customer"`). Anything else (no match, unverified, a customer of another business) is recorded with `identity: "staff_recorded"` and the typed contact. The response is identical in both cases. No customer and no business-customer link is created. |
+| same | `customer_id` unknown or unlinked, or nothing | 409 `customer_identification_required` |
 
-Identification rules (same as `orders.create`, `lib/foulad/staff-identification.ts identifyStaffContact`):
+`contact` and `guest` together are a schema error. `dry_run` behaves the same way.
 
-- `customer_id`: linked to this business (`TenantScope.hasCustomer`).
-- `contact`: resolves only through a VERIFIED contact (a proven email, or a production-verified phone) of a customer who is already a
-  customer of this business. Only a signed-in staff member may send it; an API credential or an AI connection gets 403
-  `details.reason: "staff_only"` and uses `customer_id`.
-- When both are sent, both must name the same customer.
+`bookings.confirm` keeps its input (`id`, `accept_policy`). A booking of a linked customer is confirmed by any actor; a `staff_recorded`
+booking only by signed-in staff, and it is confirmed WITHOUT an online payment (record any payment offline with `payments.record`). A legacy
+guest hold (made before this rule, no identity marker) is refused with `customer_identification_required`. Nothing is ever attached to a
+customer here. `bookings.reschedule` and `bookings.assign` carry the booking's identity over unchanged.
 
-## What is refused
+## `staff_recorded` bookings (Guardian conditions)
 
-| Input | Result |
-| --- | --- |
-| `guest` (any content), from any actor | 409 `conflict`, `details.reason: "customer_identification_required"` |
-| No `customer_id` and no `contact` | same |
-| `customer_id` unknown, or a customer of another business | same, identical body (no existence oracle) |
-| `contact` with no match, an unverified or ambiguous match, a customer of another business, or neither phone nor email | same, identical body |
-| `contact` from an API credential or AI connection | 403 `forbidden`, `details.reason: "staff_only"` |
-| `bookings.confirm` of a hold without a linked customer and no `customer_id` / `contact` | 409 `customer_identification_required` |
+1. They never take an online payment: no payment collection is created; the storefront payment route, the deposit checkout and the
+   payment-session middleware refuse with 409 `conflict`, `details.reason: "staff_recorded_no_online_payment"` (flag on or off). Offline
+   payment recording stays.
+2. They are never attached or claimed without the customer signing in and proving the contact through the existing claim flow. There is no
+   auto-link, and the claim flow has no booking-by-contact attach.
+3. No storefront or shopper route may read, pay or complete them (not found for any customer session or booking token).
 
-The refusal body is the same for every case: `error.code: "conflict"`, `error.details: { reason: "customer_identification_required" }`,
-`error.user_message: { en, ar }` ("To book for a customer, choose a customer of this business or enter the phone number or email they
-signed up with. Guest bookings are not allowed." and its Arabic). `dry_run` refuses the same way.
+The booking view gains an additive `identity`: `customer`, `staff_recorded`, `legacy_guest` or null. A `staff_recorded` booking shows its
+typed contact in the same `guest` shape older bookings use (masked for an AI actor).
 
 ## Impact on Sedra Apple and connected assistants
 
-- Sedra Apple: the staff booking form must pick an existing customer of the business (`customers.list` / `customers.search`, then
-  `customer_id`) or send the receipt contact as `contact`. It must stop sending `guest`. Show the `user_message` for
-  `customer_identification_required`; offer no "guest" or "walk-in without an account" option. Booking for a walk-in who is not yet a
-  customer is a follow-up (no customer-creation path is added here).
-- MCP / API credentials: `bookings_hold` takes `customer_id` (or, for a person, `contact`). An assistant that sent `guest` now gets the
-  reason above. `bookings_hold` and `bookings_confirm` gain optional `contact`; `bookings_confirm` also gains `customer_id` and `guest`.
-  No existing property is removed, retyped or newly required (`tools/e2e/mcp-tools-baseline.json` gains only these optional
-  properties).
-- Responses: a booking's `customer` is `{ customer_id }` for every booking made from now on; the guest shape (masked name, email,
-  phone, or the `has_*` flags for an AI actor) only appears on bookings made before this rule.
+- Sedra Apple (current builds): no change needed; `guest` keeps working for signed-in staff, and the booking becomes `staff_recorded`
+  unless the contact belongs to a customer of the business. The deposit cannot be paid online for such a booking.
+- Next Apple build: the centralized customer picker (`customers.search` / `customers.list`, then `customer_id`) and a controlled walk-in
+  process replace the typed contact; then the contract becomes strict (a linked customer only) and `staff_recorded`, `contact` and
+  `guest` on `bookings.hold` are removed in a later, announced change.
+- MCP / API credentials: send `customer_id` of a linked customer. `bookings_hold` gains the optional `contact` property (people only); no
+  property of any tool is removed, retyped or newly required.
 
-Reason codes: `customer_identification_required` (new), `staff_only` (existing, now also used by the bookings contact path).
+Reason codes: `customer_identification_required` (new), `staff_recorded_no_online_payment` (new), `staff_only` (existing, now also used by
+the bookings contact path), `staff_identification_required` (existing).

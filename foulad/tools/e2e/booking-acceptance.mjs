@@ -3,8 +3,10 @@
  * Sedra Bookings acceptance suite (WRITES demo data; local by default).
  *   BASE_URL=http://localhost:9000 SECRETS=../../apps/backend/.seed-secrets.json DEV_AUTH_SECRET=... SUPERADMIN_EMAIL=... node booking-acceptance.mjs
  * Uses the QA Shop test business (never a real merchant). Creates its own location, staff, resources and services per run.
- * Owner decision 2026-12-04: a staff-assisted booking (bookings.hold, bookings.confirm) needs a customer already linked to the business; there is no guest path
- * for any actor. The suite signs in (or registers) a customer of qa-shop and books for them with customer_id; it also checks the refusals (customer_identification_required).
+ * Owner decision 2026-12-04 (option A, interim until the next Apple build): a staff-assisted booking is never a way round the prohibition of online guest checkout.
+ * API credentials, AI connections and devices send customer_id of a customer already linked to the business (guest and contact: 403 staff_only). Signed-in staff may type a
+ * contact (guest is its deprecated alias): a verified contact of a linked customer links it, anything else is recorded as staff_recorded with an identical response and can
+ * never take an online payment. The suite books for a linked qa-shop customer with customer_id and checks each of those rules.
  * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): when the server reports customer_auth_v2 for qa-shop, a guest cannot hold a slot online and cannot
  * pay or confirm a deposit booking (401 sign_in_required); the hold then follows a signed-in QA customer (Firebase test number),
  * who pays, confirms, reschedules and cancels it. That needs
@@ -175,23 +177,31 @@ await check("idempotent hold: same key replays, never double-books", async () =>
   assert(b.json.status === "replayed" && b.json.data.booking.id === a.booking.id, JSON.stringify(b.json).slice(0, 200))
 })
 
-await check("no guest bookings: guest details, no customer, an unlinked customer and a contact-less request are all refused identically (customer_identification_required)", async () => {
-  const start = at(ctx.day, "15:30", "+03:00")
+await check("staff identification (option A): app-style guest -> staff_recorded, identical to an unmatched contact; unlinked customer and no identity refused; no online payment", async () => {
+  const start = at(ctx.day, "15:30", "+03:00"), start2 = at(ctx.day, "16:00", "+03:00")
   const refused = async (extra, what) => {
     const r = await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, ...extra }, { idempotency_key: key() })
     assert(r.status === 409 && r.json.error.code === "conflict" && r.json.error.details.reason === "customer_identification_required" && r.json.error.user_message?.en && r.json.error.user_message?.ar, `${what}: ${r.status} ${JSON.stringify(r.json).slice(0, 250)}`)
-    return JSON.stringify({ status: r.status, error: { code: r.json.error.code, message: r.json.error.message, details: r.json.error.details, user_message: r.json.error.user_message } })
   }
-  const guest = await refused({ guest: { name: "Walk In", phone: "+97333123456" } }, "guest details")
-  const none = await refused({}, "no customer")
-  const unlinked = await refused({ customer_id: "cus_01JXXXXXXXXXXXXXXXXXXXXXXX" }, "a customer not linked to this business")
-  const unmatched = await refused({ contact: { phone: "+97333999999" } }, "a contact that matches no linked customer")
-  assert(guest === none && none === unlinked && unlinked === unmatched, "every refusal is identical")
-  const dry = await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Walk In" } }, { idempotency_key: key(), dry_run: true })
-  assert(dry.status === 409 && dry.json.error.details.reason === "customer_identification_required", `dry_run refuses too: ${dry.status}`)
+  await refused({}, "no customer")
+  await refused({ customer_id: "cus_01JXXXXXXXXXXXXXXXXXXXXXXX" }, "a customer not linked to this business")
+  const noContact = await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Walk In" } }, { idempotency_key: key() })
+  assert(noContact.status === 409 && noContact.json.error.details.reason === "staff_identification_required", `a name alone is not an identity: ${noContact.status} ${JSON.stringify(noContact.json).slice(0, 200)}`)
+  // The shipped app sends guest {name, phone}; a typed contact that matches nobody here is recorded, never linked, and the answer does not reveal which.
+  const shape = (b) => JSON.stringify({ status: b.status, customer: b.customer, identity: b.identity, keys: Object.keys(b).sort() })
+  const g = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Walk In", phone: "+97333123456" } }, { idempotency_key: key() }), "app-style guest").booking
+  const c = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start2, contact: { name: "Walk In", phone: "+97333999999" } }, { idempotency_key: key() }), "unmatched contact").booking
+  assert(g.identity === "staff_recorded" && c.identity === "staff_recorded", `staff_recorded: ${g.identity} / ${c.identity}`)
+  assert(shape(g) === shape(c), `identical response shape: ${shape(g)} vs ${shape(c)}`)
+  ctx.recorded = g.id
+  // A staff_recorded booking never takes an online payment, and a shopper route cannot reach it.
+  const noPay = await http("POST", `/store/sedra/booking/bookings/${g.id}/payment`, { pk: PK, token: ctx.qa?.token, body: { provider_id: "pp_sedra_sandbox", data: { scenario: "success" } } })
+  assert(noPay.status === 404 || (noPay.status === 409 && /staff_recorded_no_online_payment/.test(JSON.stringify(noPay.json))), `shopper payment on a staff_recorded booking: ${noPay.status} ${JSON.stringify(noPay.json).slice(0, 200)}`)
+  const view = await http("GET", `/store/sedra/booking/bookings/${g.id}`, { pk: PK, token: ctx.qa?.token })
+  assert(view.status === 404, `shopper read of a staff_recorded booking: ${view.status}`)
   // A hold of a linked customer is accepted (and released by expiry; the slot is not used by other checks).
-  const okHold = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, customer_id: ctx.cust }, { idempotency_key: key() }), "linked customer hold").booking
-  assert(okHold.customer?.customer_id === ctx.cust, JSON.stringify(okHold.customer))
+  const okHold = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: at(ctx.day, "16:30", "+03:00"), customer_id: ctx.cust }, { idempotency_key: key() }), "linked customer hold").booking
+  assert(okHold.customer?.customer_id === ctx.cust && okHold.identity === "customer", JSON.stringify(okHold.customer))
 })
 
 await check("public API: services, locations, staff (names only) and availability; nothing private leaks", async () => {
@@ -327,9 +337,13 @@ await adminCheck("AI credential: can search and hold, cannot cancel directly; ca
   const agent = (cap, input, extra = {}) => http("POST", `/sedra/agent/invoke/${cap}`, { token: AI, body: { tenant: T, input, ...extra } })
   const s = await agent("bookings.availability.search", { service_id: ctx.massage.id, location_id: ctx.loc, from_date: ctx.day, days: 1 })
   assert(s.json.ok && s.json.data.slots.length > 0, `AI search ${s.status}`)
-  // Owner decision 2026-12-04: no guest bookings for an API credential or an AI assistant either.
-  const guestTry = await agent("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: at(ctx.day, "17:30", "+03:00"), guest: { name: "AI guest" } }, { idempotency_key: key() })
-  assert(guestTry.status === 409 && guestTry.json.error.details.reason === "customer_identification_required", `AI guest hold must be refused ${guestTry.status} ${JSON.stringify(guestTry.json).slice(0, 200)}`)
+  // Owner decision 2026-12-04 (option A): an API credential or an AI assistant sends customer_id only; guest and contact are staff only (403 staff_only).
+  for (const extra of [{ guest: { name: "AI guest", phone: "+97333123456" } }, { contact: { phone: "+97333123456" } }]) {
+    const t = await agent("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: at(ctx.day, "17:30", "+03:00"), ...extra }, { idempotency_key: key() })
+    assert(t.status === 403 && t.json.error.details.reason === "staff_only", `AI ${Object.keys(extra)[0]} hold must be refused with staff_only: ${t.status} ${JSON.stringify(t.json).slice(0, 200)}`)
+  }
+  const noId = await agent("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: at(ctx.day, "17:30", "+03:00") }, { idempotency_key: key() })
+  assert(noId.status === 409 && noId.json.error.details.reason === "customer_identification_required", `AI hold without a customer: ${noId.status}`)
   const h = await agent("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: at(ctx.day, "17:30", "+03:00"), customer_id: ctx.cust }, { idempotency_key: key() })
   assert(h.json.ok, `AI hold ${JSON.stringify(h.json).slice(0, 200)}`)
   const aiView = h.json.data.booking.customer

@@ -34,7 +34,8 @@ methods of [ADR 0017](0017-provider-identity-linking-policy.md). The discovery i
      (`attachGuestBookingForCustomer`). This ends the guest booking with a deposit.
    - App API and MCP capabilities cannot complete a shopper cart or confirm a shopper booking; the staff capabilities
      (`orders.create`, `bookings.hold`, `bookings.confirm`) are the offline path (point 6 of the offline amendment below). Bookings
-     are not a guest path: a staff-assisted booking needs an identified customer already linked to the business (point 6 of the amendment).
+     are not a guest path: under the interim rules of point 6 of the amendment, a booking made by an API credential, AI connection or device names
+     a customer already linked to the business, and one typed by signed-in staff is recorded as `staff_recorded` and never takes an online payment.
    - Storefront: `GET /checkout/guest`, the `fos_guest` cookie, the guest branch of the checkout gate and the guest link are removed.
      A leftover `fos_guest` cookie does nothing. The cart cookie and return path survive sign-in, including the SSO retry
      (`fos_sso_retry`, `/account/via/sedra?retry=1`).
@@ -202,10 +203,9 @@ checkout either: the staff member identifies the customer.
    order would have turned a known number or address into a name, email and phone for any Sedra customer via `customers.get` and `customers.list`.
 2. **Who.** Only an authenticated person with the operator role or higher (`requireStaffActor`: `actor.type === "user"`, plus the
    capability's own role gate). A storefront or shopper session, an API credential, an AI connection and a device cannot use the
-   `contact` path (`staff_only`, 403); they may only pass an existing `customer_id` of the business. Open for owner
-   confirmation: whether API credentials with a service role should also be allowed the contact path. Note (N1, closed by point 6):
-   `bookings.hold` and `bookings.confirm` no longer accept guest details from any actor; their `contact` path is human staff only,
-   like `orders.create`.
+   `contact` path (`staff_only`, 403); they may only pass an existing `customer_id` of the business. Note (N1, closed by point 6):
+   `bookings.hold` follows the same rule: `contact` (and its deprecated alias `guest`) is human staff only; API credentials, AI
+   connections and devices send `customer_id` of a linked customer.
 3. **Residual risk.** None from linking: because only an existing customer of the business can be linked, the contact path is not an
    enumeration oracle. Staff can still see the customers their business already has, as before.
 4. **Sign-in dead end (v2).** A shopper whose Google or Apple sign-in carries an email that is not authoritative for the
@@ -220,19 +220,42 @@ checkout either: the staff member identifies the customer.
    `extra_countries` only adds non-GCC countries. **US condition:** the US stays on the Firebase SMS allowlist only for the
    fictional QA numbers (555-01XX); no real +1 number may ever be sent an SMS. The SMS settings save refuses the US and every NANP
    country with `phone_country_not_allowed`, and `parseShopperPhone` ignores such entries even if already stored.
-6. **Staff-assisted bookings (owner decision 2026-12-04, verbatim: "For staff-assisted bookings, require an identified customer linked
-   to the business. Do not introduce an alternative guest checkout path through API credentials.").** `bookings.hold` and
-   `bookings.confirm` (the only merchant-side routes that create or confirm a booking; `createHold` and `confirmHold` are the last
-   stop) require ONE of: (a) a `customer_id` already linked to this business (`TenantScope.hasCustomer`), or (b) a `contact` (phone
-   and/or email) that resolves to such a customer by exactly the `orders.create` rule (`identifyStaffContact`; signed-in staff only,
-   `staff_only` for an API credential or AI connection). Anything else (no identity, an unknown id, a customer of another business, an
-   unverified, ambiguous or unmatched contact) is refused with ONE identical response: 409 `conflict`,
-   `details.reason: "customer_identification_required"`, en/ar `user_message`. Unlike `orders.create`, an unmatched contact is never
-   recorded as `staff_recorded`: a booking has no unidentified variant. The free-text `guest` input (name, email, phone) stays in the
-   schema so old clients receive the reason, and is refused for every actor, API credentials and AI connections included; no guest path
-   is left on the merchant side. `bookings.confirm` of a hold that has no customer (made before this rule) needs `customer_id` or
-   `contact` and attaches the customer with a compare-and-set; a booking that already has a customer is never moved to another.
-   Moving an existing booking (`bookings.reschedule`, `bookings.assign`) carries the booking's identity over unchanged and creates no
-   new one. Shopper (storefront and marketplace) bookings are unchanged: sign-in required. **Out of scope, follow-up:** a walk-in who
-   is not yet a customer of the business cannot be booked from the merchant side, and Core builds no customer-creation path here. The
-   customer joins the business by their own sign-in (or an order), after which staff can book for them.
+6. **Staff-assisted bookings: interim rules (owner decisions 2026-12-04).** Original decision, verbatim: "For staff-assisted bookings,
+   require an identified customer linked to the business. Do not introduce an alternative guest checkout path through API
+   credentials." Option A, verbatim: "A - approved. Enforce the interim restrictions immediately, following Guardian's security
+   conditions. For the next Apple build, implement the centralized customer picker and controlled walk-in process. Staff-assisted
+   transactions must not become a workaround for the permanent prohibition of online guest checkout."
+   - **API credentials, AI connections and devices.** `bookings.hold` accepts `customer_id` only, and that customer must already be
+     linked to the business (`TenantScope.hasCustomer`); otherwise 409 `conflict`, `customer_identification_required`. `contact` and
+     `guest` are refused with 403 `staff_only`. There is no contact fallback.
+   - **Signed-in human staff** (`actor.type === "user"`, operator or higher, the `requireStaffActor` check of `orders.create`). `contact`
+     is accepted, and `guest` as its deprecated alias (the shipped Sedra app sends `guest { name, phone? / email? }` and keeps working). A
+     phone or an email is required (`staff_identification_required`). `identifyStaffContact` links the booking ONLY to a VERIFIED contact
+     of a customer ALREADY linked to this business. Otherwise the booking is recorded with `identity: "staff_recorded"` and the typed
+     contact (stored in the booking's `guest` column with `identity: "staff_recorded"` and a null token; no migration). The response is
+     IDENTICAL in both cases (no existence oracle). No customer and no business-customer link is ever created.
+   - **Guardian's conditions on `staff_recorded` bookings.** (1) They never take an online payment: no payment collection is created,
+     `startPayment` and the deposit checkout refuse with 409 `staff_recorded_no_online_payment` (also at the payment-session
+     middleware, flag on or off); offline payment recording (`payments.record`) stays. (2) They are never attached or claimed without
+     the customer signing in and proving the contact through the existing claim flow; there is no auto-link, and the claim flow has no
+     booking-by-contact attach, so today they stay as recorded. (3) No storefront or shopper route may read, pay or complete them
+     (`ownBooking` answers not found; the guest token path cannot match their null token).
+   - **Unchanged.** Shoppers (sign-in required), reschedule and reassign carry identity over, and no walk-in customer-creation path is
+     built. Legacy guest holds (no identity marker) are not confirmable by staff.
+   - **End state (next Apple build).** The centralized customer picker and a controlled walk-in process replace the typed contact; then the
+     `staff_recorded` variant and the `contact` / `guest` inputs of `bookings.hold` are removed and the rule becomes strict (a linked
+     customer only). The interim rules are removed when Sedra Apple ships that build and old app builds are no longer supported.
+7. **QA test numbers under `SEDRA_CUSTOMER_AUTH_V2=1` (exception to ADR 0018 point 6, Guardian conditions).** Production runs `1`, where the
+   QA App Check exemption used to be off, so Firebase test numbers could not sign in for QA. The exemption now also holds under `1`, with
+   all of: shopper purpose; the number matches `FICTIONAL_TEST_NUMBER` exactly (`+1 [2-9]XX 555 01XX`) AND is a configured test number
+   (`FIREBASE_TEST_PHONE_NUMBERS`: no prefix match, never a real number, no SMS); mode `qa` or `on`; and a QA request context, set
+   server-side only by `qaContextMiddleware` from the publishable key of a business flagged `settings.test_business`, or a valid,
+   signed, unexpired QA link (a key alone grants nothing at a real business). A token that is sent is still verified. Rate limits (the
+   `t` scope per network and per number) apply on the exempt path; the circuit breaker counts real SMS only and a test number sends none.
+   Containment is on the IDENTITY: a customer whose only proof is a test number carries `QA_CUSTOMER_FLAG` and can never be handed off to,
+   linked to, check out at, pay at or book at a real business (`assertQaCustomerAllowed`, now also at `startHandoff`, `exchangeHandoff` and
+   `POST /store/foulad/customers/link`), `qaPhoneContactVerified` (checkout-policy.ts) lets such an identity satisfy checkout only for
+   carts made up entirely of flagged test businesses, and `claimEarlierAccount` refuses a QA session so it can never merge into a real
+   customer's central account. The US stays out of the countries offered. The exemption is visible: one log line per use under `1` and
+   `qa_exemption` in the admin phone status. **Removal condition:** remove it when Firebase App Check can be satisfied by the automated QA
+   clients or the QA flows no longer use phone sign-in.
