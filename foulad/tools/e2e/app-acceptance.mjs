@@ -547,20 +547,40 @@ await check("participation: sales-by-channel report and withdrawal unpublishes f
 })
 
 // ---- Step 5: websites, themes, domains ----
-await check("website: themes, validated draft, incompatible sections block publishing", async () => {
-  const W = "qa-shop"
-  const th = (await http("GET", "/sedra/app/themes", { token: ctx.super.access_token })).json.themes
-  assert(th.length >= 4 && ["retail", "services", "salon", "hybrid"].every((id) => th.some((t) => t.id === id)), "themes")
-  const site = (await http("GET", `/sedra/app/businesses/${W}/website`, { token: ctx.super.access_token })).json.website
+await check("website: themes, retired themes refused, validated draft, incompatible sections block publishing", async () => {
+  const W = "qa-shop", T = ctx.super.access_token
+  const th = (await http("GET", "/sedra/app/themes", { token: T })).json.themes
+  assert(th.length >= 4 && ["sedra", "retail", "services", "salon", "hybrid"].every((id) => th.some((t) => t.id === id)), "themes")
+  const site = (await http("GET", `/sedra/app/businesses/${W}/website`, { token: T })).json.website
   assert(site.draft.branding && site.theme, JSON.stringify(site).slice(0, 160))
-  const bad = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: ctx.super.access_token, body: { navigation: { header: [{ label: { en: "x" }, href: "javascript:alert(1)" }], footer: [] } } })
+  const bad = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: T, body: { navigation: { header: [{ label: { en: "x" }, href: "javascript:alert(1)" }], footer: [] } } })
   assert(bad.status === 400, `unsafe link -> ${bad.status}`)
-  const d = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: ctx.super.access_token, body: { theme_id: "retail", announcement: { en: `QA ${rid()}`, ar: "تجربة" }, home: { sections: [{ type: "hero", title: { en: "Welcome" } }, { type: "service_list" }] } } })
-  assert(d.status === 200 && d.json.warnings.length >= 1, `warnings expected ${JSON.stringify(d.json).slice(0, 200)}`)
-  const pub = await http("POST", `/sedra/app/businesses/${W}/website/publish`, { token: ctx.super.access_token, body: {} })
-  assert(pub.status === 409 && pub.json.error.details.problems.length, `incompatible publish -> ${pub.status}`)
+  // ADR 0020: the Sedra theme is the single theme for new choices. Switching to another theme is refused three ways.
+  const rev0 = site.draft_revision
+  const sw = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: T, body: { theme_id: "retail", announcement: { en: `QA ${rid()}`, ar: "تجربة" } } })
+  assert(sw.status === 409 && sw.json.error.details.reason === "theme_retired", `switch to a retired theme -> ${sw.status} ${JSON.stringify(sw.json).slice(0, 200)}`)
+  assert(Array.isArray(sw.json.error.details.selectable_theme_ids) && sw.json.error.details.selectable_theme_ids.includes("sedra"), "refusal names the selectable themes")
+  const vd = await invoke(T, "website.validate_draft", W, { patch: {}, theme_id: "retail" })
+  assert(vd.json?.ok === true && vd.json.data.valid === false && vd.json.data.issues.some((x) => x.code === "theme_retired"), `validate_draft retired -> ${vd.status} ${JSON.stringify(vd.json).slice(0, 240)}`)
+  const tpl = await invoke(T, "website.apply_template", W, { theme_id: "retail" }, { idempotency_key: `tpl-${rid()}` })
+  assert(tpl.status === 409 && tpl.json?.error?.details?.reason === "theme_retired", `apply_template retired -> ${tpl.status} ${JSON.stringify(tpl.json).slice(0, 200)}`)
+  const vs = await invoke(T, "website.validate_draft", W, { patch: {}, theme_id: "sedra" })
+  assert(vs.json?.ok === true && !vs.json.data.issues.some((x) => x.code === "theme_retired"), "the Sedra theme is selectable")
+  assert((await http("GET", `/sedra/app/businesses/${W}/website`, { token: T })).json.website.draft_revision === rev0, "refusals changed nothing")
+  // Validation and publish blocking on the Sedra theme. Every section type is supported by the theme, so an incompatible
+  // section is one whose module the business has not switched on (service_list needs reservations).
+  const mods = (await http("GET", `/sedra/app/businesses/${W}/modules`, { token: T })).json.modules
+  const reservations = mods.find((m) => m.id === "reservations")?.active === true
+  const d = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: T, body: { theme_id: "sedra", announcement: { en: `QA ${rid()}`, ar: "تجربة" }, home: { sections: [{ type: "hero", title: { en: "Welcome" } }, { type: "service_list" }] } } })
+  assert(d.status === 200, `sedra draft -> ${d.status} ${JSON.stringify(d.json).slice(0, 200)}`)
+  const pub = await http("POST", `/sedra/app/businesses/${W}/website/publish`, { token: T, body: {} })
+  if (reservations) assert(d.json.warnings.length === 0 && pub.status === 200, `reservations active: service_list is compatible -> ${pub.status}`)
+  else {
+    assert(d.json.warnings.length >= 1 && d.json.warnings.some((x) => /reservations/.test(x)), `warnings expected ${JSON.stringify(d.json).slice(0, 200)}`)
+    assert(pub.status === 409 && pub.json.error.details.problems.length, `incompatible publish -> ${pub.status}`)
+  }
   ctx.ann = `QA ${rid()}`
-  const ok2 = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: ctx.super.access_token, body: { announcement: { en: ctx.ann }, home: { sections: [{ type: "hero", title: { en: "Welcome" } }, { type: "product_collection", limit: 8 }] } } })
+  const ok2 = await http("POST", `/sedra/app/businesses/${W}/website/draft`, { token: T, body: { announcement: { en: ctx.ann }, home: { sections: [{ type: "hero", title: { en: "Welcome" } }, { type: "product_collection", limit: 8 }] } } })
   assert(ok2.status === 200 && ok2.json.warnings.length === 0, JSON.stringify(ok2.json).slice(0, 160))
 })
 await check("website: publish updates the live storefront; preview token; rollback creates a new version", async () => {
@@ -646,6 +666,11 @@ await check("theme store: catalogue, favourites, preview with real products, sch
   assert((await http("GET", `${base}/themes?collection=nope`, { token: tok })).status === 400, "unknown collection")
   const one = (await http("GET", `${base}/themes/market`, { token: tok })).json.theme
   assert(one.variants.header === "search" && one.versions[0].version === 1, JSON.stringify(one).slice(0, 200))
+  // ADR 0020: the Sedra theme is selectable and not retired; every other theme is retired (and not selectable unless it is the site's own).
+  const sedra = all.themes.find((t) => t.id === "sedra")
+  assert(sedra.selectable === true && sedra.retired === false, JSON.stringify(sedra).slice(0, 200))
+  assert(all.themes.filter((t) => t.id !== "sedra").every((t) => t.retired === true && typeof t.selectable === "boolean" && (t.is_current || t.selectable === false)), "other themes are retired")
+  assert(one.retired === true && typeof one.selectable === "boolean", "themes.get carries retired and selectable")
   assert((await http("GET", `${base}/themes/nope`, { token: tok })).status === 404, "unknown theme")
   // Favourites are idempotent.
   for (let i = 0; i < 2; i++) assert((await http("PUT", `${base}/themes/editorial/favourite`, { token: tok, body: { idempotency_key: `fav-${rid()}` } })).json.is_favourite === true, "favourite")
@@ -654,12 +679,18 @@ await check("theme store: catalogue, favourites, preview with real products, sch
   for (let i = 0; i < 2; i++) assert((await http("DELETE", `${base}/themes/editorial/favourite`, { token: tok })).json.is_favourite === false, "unfavourite")
   // Preview another theme with real products: the draft revision does not change.
   const before = (await http("GET", base, { token: tok })).json.website.draft_revision
-  const pt = (await http("POST", `${base}/preview-token`, { token: tok, body: { theme_id: "essential" } })).json
+  const retired = await http("POST", `${base}/preview-token`, { token: tok, body: { theme_id: "essential" } })
+  assert(retired.status === 409 && retired.json.error.details.reason === "theme_retired", `preview of a retired theme -> ${retired.status} ${JSON.stringify(retired.json).slice(0, 200)}`)
+  const pt = (await http("POST", `${base}/preview-token`, { token: tok, body: {} })).json
   const pv = (await http("GET", `/store/sedra/site?preview=${pt.preview_token}`, { pk })).json.site
-  assert(pv.mode === "preview" && pv.theme.id === "essential" && pv.theme.manifest.variants.hero === "none" && pv.config.home.sections.some((s) => s.type === "product_collection"), JSON.stringify(pv).slice(0, 240))
-  assert((await http("GET", base, { token: tok })).json.website.draft_revision === before, "preview with theme_id leaves the draft unchanged")
+  assert(pv.mode === "preview" && pv.theme.id === "sedra" && pv.theme.manifest && pv.config.home.sections.some((s) => s.type === "product_collection"), JSON.stringify(pv).slice(0, 240))
+  const ps = await http("POST", `${base}/preview-token`, { token: tok, body: { theme_id: "sedra" } })
+  assert(ps.status === 200 && ps.json.theme_id === "sedra", `preview of the Sedra theme -> ${ps.status}`)
+  const pv2 = (await http("GET", `/store/sedra/site?preview=${ps.json.preview_token}`, { pk })).json.site
+  assert(pv2.mode === "preview" && pv2.theme.id === "sedra" && pv2.config.home.sections.length > 0, JSON.stringify(pv2).slice(0, 240))
+  assert((await http("GET", base, { token: tok })).json.website.draft_revision === before, "previews leave the draft unchanged")
   // A preview token opens only its own business's draft: another storefront's key gets 401, never the draft.
-  const other = await http("GET", `/store/sedra/site?preview=${pt.preview_token}`, { pk: S.tenants[MKT].publishable_key })
+  const other = await http("GET", `/store/sedra/site?preview=${ps.json.preview_token}`, { pk: S.tenants[MKT].publishable_key })
   assert(other.status === 401 && !JSON.stringify(other.json).includes(pv.config.branding?.store_name?.en ?? "\u0000"), `cross-tenant preview -> ${other.status}`)
   const live = (await http("GET", "/store/sedra/site", { pk })).json.site
   assert(live.mode !== "published" || live.theme.manifest, "store payload carries the manifest render subset")
