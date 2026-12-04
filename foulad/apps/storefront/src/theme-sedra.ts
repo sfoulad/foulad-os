@@ -125,6 +125,20 @@ const HERO = `.ds-sedra .hero{padding:clamp(24px,6vw,72px) 0 0}.ds-sedra .hero h
 @media (min-width:761px){.ds-sedra .photo-frame{aspect-ratio:16/7}}
 @keyframes ds-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}@keyframes ds-art{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:no-preference){body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>*{animation:ds-in .7s var(--ease) both}body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>:nth-child(2){animation-delay:.07s}body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>:nth-child(3){animation-delay:.14s}body.ds-sedra:not(.motion-none) :is(.hero-art,.hero-photo) .hero-text>:nth-child(4){animation-delay:.21s}body.ds-sedra:not(.motion-none) .hero-art .art,body.ds-sedra:not(.motion-none) .hero-photo .photo-frame{animation:ds-art .9s var(--ease) .1s both}}
+/* Quick add: a round bag button at the end of the card's price row, expanding to "Add to cart" on wide screens; the confirmation slides up above the tab bar. */
+.ds-sedra .card-qa{position:relative;scroll-margin-top:88px}
+.ds-sedra .card-qa .qa{position:absolute;bottom:0;inset-inline-end:0;margin:0}.ds-sedra .card-qa .card .body{padding-inline-end:52px}@media (min-width:900px){.ds-sedra .card-qa .card .body{padding-inline-end:0;padding-bottom:52px}}
+.ds-sedra .qa-btn{position:relative;z-index:2;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:44px;height:44px;padding:0 12px;border:0;border-radius:999px;background:var(--text);color:var(--bg);box-shadow:0 1px 2px rgb(0 0 0/.08),0 6px 16px -6px rgb(0 0 0/.3);font:inherit;font-size:14px;font-weight:600;text-decoration:none;cursor:pointer;transition:transform .15s var(--ease),background .15s,color .15s}
+.ds-sedra .qa-btn:hover{background:color-mix(in srgb,var(--text) 82%,var(--bg))}.ds-sedra .qa-btn:active{transform:scale(.92)}
+.ds-sedra .qa-btn:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.ds-sedra .qa-lbl{display:none}@media (min-width:900px){.ds-sedra .qa-lbl{display:inline}.ds-sedra .qa-btn{padding:0 16px 0 12px}}
+.ds-sedra .card-qa:target .card .img{box-shadow:inset 0 0 0 2px var(--text)}
+.ds-sedra .added-toast{position:fixed;z-index:40;inset-inline:12px;bottom:calc(env(safe-area-inset-bottom) + 76px);display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:480px;margin-inline:auto;padding:12px 12px 12px 16px;border-radius:16px;background:var(--text);color:var(--bg);box-shadow:var(--shadow-lg);font-size:15px;font-weight:500;pointer-events:none}
+@media (prefers-reduced-motion:no-preference){.ds-sedra .added-toast{animation:ds-toast 4.5s var(--ease) both}}
+.ds-sedra .added-toast span::before{content:"\\2713";display:inline-block;margin-inline-end:8px;font-weight:700}
+.ds-sedra .added-toast a{pointer-events:auto;display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;background:var(--bg);color:var(--text);font-weight:600;text-decoration:none;white-space:nowrap}
+@media (min-width:1180px){.ds-sedra .added-toast{bottom:24px}}
+@keyframes ds-toast{0%{opacity:0;transform:translateY(16px)}8%{opacity:1;transform:none}85%{opacity:1;transform:none}100%{opacity:0;transform:translateY(16px);visibility:hidden}}
 @media (prefers-reduced-motion:reduce){.ds-sedra .menu-panel,.ds-sedra .menu[open]>summary::before{animation:none}}`
 
 const SECTIONS = `.ds-sedra .features{display:grid;grid-template-columns:1fr;gap:0;margin:0;border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline)}
