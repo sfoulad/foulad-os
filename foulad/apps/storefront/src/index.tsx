@@ -706,7 +706,8 @@ app.get("/cart", async (c) => {
 /**
  * Checkout: one page with progressive sections (customer & delivery method → address or pickup point → payment →
  * review). State lives on the Medusa cart (email, address, shipping method, metadata.sedra_checkout); totals,
- * eligibility and stock are always computed by the server. Guests never have to create an account.
+ * eligibility and stock are always computed by the server. With customer authentication v2 on, checkout needs a signed-in customer (guest
+ * checkout is prohibited, owner 2026-12-04); the flag-off path below is the rollback and still lets a guest through.
  */
 type CheckoutState = { mode?: "delivery" | "pickup"; name?: string; phone?: string; option_id?: string; provider?: string; addr?: Record<string, string | null> | null }
 const stateOf = (cart: any): CheckoutState => cart?.metadata?.sedra_checkout ?? {}
@@ -771,21 +772,20 @@ app.get("/checkout", async (c) => {
   const changed = v2 ? reconfirmNotice(getCookie(c, "fos_reconfirm"), ctx.locale) : null
   if (changed) deleteCookie(c, "fos_reconfirm", { path: "/" })
   const vt = v2Text(ctx.locale)
-  // The Sedra sign-in standard (owner, 2026-12-03): with customer authentication v2 a signed-out shopper first sees a DEDICATED sign-in page
-  // (the one shared SignInPanel) with every method Core reports operational, before any customer or delivery detail is asked. "Continue as
-  // guest" appears only where the cart's policy explicitly allows guests; choosing it sets a short cookie that only picks the UI (Core still
-  // enforces the policy at completion). After sign-in the shopper returns here with the cart kept; saved details are prefilled below.
+  // The Sedra sign-in standard (owner, 2026-12-03; guest checkout prohibited, owner 2026-12-04): with customer authentication v2 a signed-out
+  // shopper first sees a DEDICATED sign-in page (the one shared SignInPanel) with every method Core reports operational, before any customer or
+  // delivery detail is asked. There is no guest branch: Core refuses the payment and the completion without a signed-in customer anyway. After
+  // sign-in the shopper returns here with the cart kept; saved details are prefilled below.
   const live = policy?.sign_in_methods ?? {}
-  const guestChosen = notice.guestAllowed && getCookie(c, "fos_guest") === cart.id
   // checkoutNotice() reports block=true for a signed-out shopper whose cart requires sign-in: that is exactly when the gate is shown. Only a store
   // with no operational sign-in method at all falls through to the notice below (nothing to offer).
   const noSignIn = policy?.reason === "sign_in_unavailable" || policy?.sign_in_available === false
-  if (v2 && !ctx.loggedIn && !noSignIn && (live.phone || live.google || live.apple) && !guestChosen) {
+  if (v2 && !ctx.loggedIn && !noSignIn && (live.phone || live.google || live.apple)) {
     const q = "?next=%2Fcheckout"
     return c.html(
       <Layout ctx={ctx} title={`${vt.title} · ${ctx.tenant.name}`} noindex>
         <style>{raw(SIGNIN_CSS)}</style>
-        <SignInPanel t={vt} heading="h1" cartKept methods={{ phone: live.phone ? `/account/via/phone${q}` : undefined, google: live.google ? `/account/via/google${q}` : undefined, apple: live.apple ? `/account/via/apple${q}` : undefined }} guestHref={notice.guestAllowed ? "/checkout/guest" : undefined} recoveryHref={`${HUB}/earlier`} terms="https://sedra.one/terms" privacy="https://sedra.one/privacy" />
+        <SignInPanel t={vt} heading="h1" cartKept methods={{ phone: live.phone ? `/account/via/phone${q}` : undefined, google: live.google ? `/account/via/google${q}` : undefined, apple: live.apple ? `/account/via/apple${q}` : undefined }} recoveryHref={`${HUB}/earlier`} terms="https://sedra.one/terms" privacy="https://sedra.one/privacy" />
         <p class="small" style="text-align:center"><a href="/cart">{ctx.t.cart}</a></p>
       </Layout>
     )
@@ -800,7 +800,7 @@ app.get("/checkout", async (c) => {
           {notice.block ? null : <>
           <Sec n={1} title={ctx.t.customer_delivery} summary={done1 ? `${st.name} · ${cart.email} · ${st.mode === "pickup" ? ctx.t.store_pickup : ctx.t.delivery}` : undefined}>
             <form method="post" action="/checkout/details" class="stack">
-              {!ctx.loggedIn && notice.guestAllowed ? <p class="small"><a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a>{v2 ? null : <> {ctx.t.or_guest}</>}</p> : null}
+              {!ctx.loggedIn && notice.guestAllowed ? <p class="small"><a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a> {ctx.t.or_guest}</p> : null}
               <label for="nm">{ctx.t.full_name}</label><input id="nm" name="name" required autocomplete="name" value={st.name ?? pName} />
               <label for="ph">{ctx.t.mobile}</label><input id="ph" name="phone" type="tel" required autocomplete="tel" value={st.phone ?? profile?.phone ?? "+973"} />
               <label for="em">{ctx.t.email}</label><input id="em" name="email" type="email" required autocomplete="email" value={cart.email ?? profile?.email ?? ""} />
@@ -869,18 +869,6 @@ app.get("/checkout", async (c) => {
       </div>
     </Layout>
   )
-})
-
-// Guest checkout choice (customer authentication v2): only when the cart's policy explicitly allows guests. The cookie only picks the UI;
-// Core still enforces the checkout policy when the order is completed. Path=/ is rewritten to the store prefix by the address handler.
-app.get("/checkout/guest", async (c) => {
-  const { store, ctx } = await context(c)
-  const id = getCookie(c, "fos_cart")
-  const cart = id ? await store.cart(id).catch(() => null) : null
-  if (!cart?.items?.length) return c.redirect("/cart", 303)
-  const policy = await store.checkoutPolicy(cart.id)
-  if (policy?.customer_auth_v2 && !ctx.loggedIn && checkoutNotice(policy, ctx.locale, false).guestAllowed) setCookie(c, "fos_guest", cart.id, { ...COOKIE, maxAge: 60 * 60 })
-  return c.redirect("/checkout", 303)
 })
 
 app.post("/checkout/details", async (c) => {

@@ -1,5 +1,36 @@
 # Sedra changelog
 
+## Unreleased (guest checkout is prohibited, owner decision 2026-12-04)
+
+- Core, behind `SEDRA_CUSTOMER_AUTH_V2` (`1`, and `qa` for flagged test businesses; flag off is unchanged and is the ADR 0016 rollback): guest checkout is prohibited platform-wide. `resolveCheckoutPolicy` always requires sign-in and ignores a stored `guest_checkout` (additive fields `policy`, `guest_checkout_prohibited`, `stored_guest_setting_ignored`; `source` is `platform`). Enforced on payment sessions, `POST /store/carts/:id/complete`, the `completeCartWorkflow` validate hook, marketplace carts and online bookings (hold, confirm, payment, reschedule, free bookings included).
+- `checkout.settings.set { guest_checkout: true }` is refused with `guest_checkout_prohibited` (403) in every mode, also for AI connections; `guest_checkout` is now optional in the input (additive). `checkout.settings.get` reports `guest_checkout: false` and `policy: "sign_in_required"` under v2. The reason `guest_checkout_not_available` stays retired. The public tenant `checkout` object also exposes `policy` and `guest_checkout_prohibited`.
+- `orders.create` (offline path): new optional `contact` (`name`, `email`, `phone`); `guest` stays as a deprecated alias. A phone or email is required, only authenticated staff may use it (`staff_only`, `staff_identification_required`), linked to a customer only by a verified contact of a customer this business already has, otherwise `staff_recorded` (identical response; no business-customer link is created, so a manual order cannot reveal or attach a Sedra customer). The response adds `identity` and `customer_linked`.
+- Customer sign-in under v2: a non-authoritative email over an existing account creates a new identity (placeholder email) with `claim_available`, and `POST /sedra/customer/auth/complete` returns `claim_available`; the hub sends the person to `/account/earlier` (en/ar message, way back to the cart kept).
+- Storefront: `GET /checkout/guest`, the `fos_guest` cookie, the guest branch of the checkout gate and the guest link are removed; the cart survives sign-in and the SSO retry.
+- Mobile OTP (owner correction 2026-12-04): all six GCC countries from launch, flag off or on; Bahrain stays the default; prices and the 25/500 caps are unchanged. US condition: the settings save refuses the US and every +1 (NANP) country (`phone_country_not_allowed`), and parsing ignores stored ones; the fictional 555-01XX QA path is unchanged.
+- Docs: ADR 0019 point 2 and 4 amended, offline and POS amendment added; ADR 0016 guest points marked superseded.
+
+## Unreleased (one Sedra theme for every new website, ADR 0020)
+
+- Core, owner decision 2026-12-03 ([ADR 0020](docs/adr/0020-single-sedra-theme.md), supersedes the multi-theme Theme Store direction): the Sedra theme is the single theme for new websites. A website may select `sedra` or keep the theme it already has; any other theme is refused with `409 conflict`, `details.reason: "theme_retired"` in `website.update_draft` / `POST website/draft` (`theme_id`), `website.preview_link` (`theme_id`), `website.apply_template` (`theme_id`, including `mode: "switch"`); `website.validate_draft` reports an issue with code `theme_retired` at `/theme_id`. A stale preview token that names a retired theme previews the draft instead. Nothing changes published websites; websites on another theme keep editing, previewing, scheduling and publishing on it, and rollback or restore of their own versions is not blocked.
+- Additive: every theme in `website.themes.list` and `website.themes.get` gains `selectable` (Sedra and the website's current theme) and `retired` (every theme other than Sedra). No theme is removed from the list. MCP and capability descriptions now tell assistants that new websites use the Sedra theme. Docs now point to the ADR instead of restating the policy.
+
+## Unreleased (Website Studio: contract additions requested by Apple)
+
+- Core, additive: `website.themes.list` / `website.themes.get` carry `studio: true|false` (the theme renders `data-sedra-id` / `data-sedra-path`; today `sedra`). `website.schema` part `studio` adds `addressing.studio_themes`, `sections.fields` (per section type: field `type`, `localized`, `optional`, enum `values`, derived from the live schemas) and `profile_owned.paths` (from the lists behind `profile_owned_key`). The contract now names `website.generation_schema` as the source of `allowed_sections`, states that the appearance key is `branding.appearance` (no `color_scheme`), and gives the `warnings` shapes of `apply_template` (strings) and `update_draft` (objects). No existing field changes.
+
+## Unreleased (guest checkout audit for the platform admin)
+
+- Core (owner G1, 2026-12-03): `GET /sedra/app/admin/checkout/guest-audit` (super admin) and the platform-only capability
+  `platform.guest_checkout_audit` (Sedra app channel only, never AI connections; ADR 0015). Read-only. Lists the production
+  businesses that explicitly allow guest checkout (`settings.checkout.guest_checkout = true`; they keep it under customer
+  authentication v2), with `checked` (production businesses; QA and test businesses excluded), `count`,
+  `sign_in_required_explicitly`, `platform_default`, `customer_auth_v2` and `generated_at`. Each item: `id`, `handle`,
+  `name`, `status` (the business status). `truncated` is true when there are more businesses than one read covers.
+- Web admin (api.sedra.one/app, Sedra page): a **Guest checkout** tab shows the same report from
+  `GET /admin/foulad/checkout/guest-audit` (admin user session, platform administrators only, server-checked; same
+  function as the app endpoint). Merchants, API clients and AI connections are refused.
+
 ## Unreleased (storefront: official Google and Apple buttons and the checkout sign-in page)
 
 - Storefront, customer authentication v2 (owner, 2026-12-03). **One sign-in component everywhere.** The store's `/account/login`, the central `sedra.one/account/signin` (and the alternates under its mobile number page) and the new checkout sign-in page all render the same `SignInPanel`: the mobile number first (only when Core reports it operational), then Google, then Apple. The "Sedra account" button and any password entry are gone from this experience; a small line, "Had an account with an email and password? Recover it", leads to the guarded `sedra.one/account/earlier` page where an earlier account is connected after signing in with a new method.

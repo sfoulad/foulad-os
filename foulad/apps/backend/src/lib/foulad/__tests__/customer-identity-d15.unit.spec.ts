@@ -181,6 +181,23 @@ describe("no silent join by email", () => {
     expect(again.customer_id).toBe(out.customer_id)
     expect(world.customers.filter((c) => /invalid$/.test(c.email))).toHaveLength(1)
   })
+  it("owner 2026-12-04, flag on: a verified but NOT Google-authoritative email (third-party address, hd mismatch) over an existing account is no dead end: no link_required, a NEW account with a placeholder email, claim_available", async () => {
+    process.env[FLAG] = "1"
+    addLegacy()
+    world.providerIdentities.push({ id: "pi_g0", auth_identity_id: "ai_old", provider: "sedra_email", entity_id: "sara@gmail.com", user_metadata: {} })
+    const out: any = await signInIdentity(container(), googleIdent({ emailAuthoritative: false }))
+    expect(out.customer_id).not.toBe("cus_old")
+    expect(out).toMatchObject({ email_conflict: true, claim_available: true })
+    expect(world.customers.find((c) => c.id === out.customer_id).email).toMatch(/^sedra_google\.[0-9a-f]{16}@customers\.sedra\.invalid$/)
+    // Ownership of the old account is never assumed: it is untouched.
+    expect(world.customers.find((c) => c.id === "cus_old").email).toBe("sara@gmail.com")
+    expect(world.authIdentities.find((a) => a.id === "ai_old").app_metadata.customer_id).toBe("cus_old")
+  })
+  it("flag off keeps the legacy refusal for the same non-authoritative sign-in (rollback, ADR 0016): link_required", async () => {
+    addLegacy()
+    world.providerIdentities.push({ id: "pi_g0", auth_identity_id: "ai_old", provider: "sedra_email", entity_id: "sara@gmail.com", user_metadata: {} })
+    await expect(signInIdentity(container(), googleIdent({ emailAuthoritative: false }))).rejects.toMatchObject({ details: expect.objectContaining({ reason: "link_required" }) })
+  })
   it("flag on: an address held only as another account's proven provider method is not joined either", async () => {
     process.env[FLAG] = "1"
     world.customers.push({ id: "cus_a", email: "apple.x@customers.sedra.invalid", has_account: true, metadata: {} })

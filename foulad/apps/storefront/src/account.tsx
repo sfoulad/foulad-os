@@ -765,6 +765,9 @@ export function hubApp() {
       const r = await S(c).customer("POST", "/auth/complete", { code: c.req.query("code") ?? "" }, { central: true })
       setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
       const back = r.return_to && r.return_to.startsWith(HUB.replace("/account", "")) ? new URL(r.return_to).pathname + new URL(r.return_to).search : "/account"
+      // Owner 2026-12-04: Core did not join this sign-in to an earlier account at the same email (it could not prove it is theirs), so the
+      // person has a NEW account. Send them to the guarded claim page, with the way on to where they were (the cart is untouched).
+      if (r.claim_available === true) return c.redirect(`/account/earlier?found=1&next=${encodeURIComponent(safeNext(c, back))}`, 303)
       return c.redirect(safeNext(c, back), 303)
     } catch { return c.redirect("/account/signin?error=expired", 303) }
   })
@@ -838,19 +841,25 @@ export function hubApp() {
   hub.get("/account/orders", guard(async (c, s, t, l) => page(c, t.orders, "/orders", <><h1>{t.orders}</h1><OrderRows t={t} l={l} orders={(await s.customer("GET", "/account/orders?limit=50", undefined, { central: true })).orders} base="/account" showMerchant /><form method="post" action="/account/claim"><button class="btn ghost" type="submit">{t.claim}</button></form></>)))
   // Claiming an earlier account (D15 slice 4): the signed-in session proves the new method, the password or a mailed code proves the old
   // account. Core joins them (the old account keeps its orders and history) and answers a token for it; the cart follows.
-  const claimPage = (c: C, t: ReturnType<typeof accountText>, l: Locale, msg?: { ok?: boolean; text: string }, email = "") => {
+  // `next` (local path only) is where the person was going (their cart or checkout): kept through the claim, and offered as "continue without recovering".
+  const claimNext = (c: C, v?: unknown) => { const n = String(v ?? c.req.query("next") ?? "").slice(0, 1000); return n ? safeNext(c, n) : "" }
+  const claimPage = (c: C, t: ReturnType<typeof accountText>, l: Locale, msg?: { ok?: boolean; text: string }, email = "", next = claimNext(c)) => {
     const x = v2Text(l)
+    const found = c.req.query("found") === "1" && !msg
     return page(c, x.claim_title, "/security", <>
       <style>{raw(SIGNIN_CSS)}</style>
       <div class="si" style="margin:0"><div class="si-card">
         <h1>{x.claim_title}</h1><p class="lead">{x.claim_help}</p>
+        {found ? <div class="alert ok" role="status" id="claim-found">{x.claim_found}</div> : null}
         {msg ? <div class={`alert${msg.ok ? " ok" : ""}`} role={msg.ok ? "status" : "alert"}>{msg.text}</div> : null}
         <form method="post" action="/account/earlier" class="stack">
+          {next ? <input type="hidden" name="next" value={next} /> : null}
           <label for="ce">{x.claim_email}</label><input id="ce" name="email" type="email" inputmode="email" autocomplete="email" required value={email} />
           <label for="cp">{x.claim_password}</label><input id="cp" name="password" type="password" autocomplete="current-password" />
           <label for="cc">{x.claim_code}</label><input id="cc" name="code" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength={6} />
           <button class="btn" type="submit">{x.claim_submit}</button>
           <button class="btn alt" type="submit" formaction="/account/earlier/code" formnovalidate>{x.claim_send_code}</button>
+          {next ? <a class="small" id="claim-skip" href={next}>{x.claim_skip}</a> : null}
         </form>
       </div></div>
     </>)
@@ -858,17 +867,17 @@ export function hubApp() {
   const claimMsg = (e: unknown, l: Locale) => ({ text: v2Text(l)[errorKey(e instanceof StoreApiError ? e.body?.error?.details?.reason : null, CLAIM_ERROR_KEYS)] as string })
   hub.get("/account/earlier", guard(async (c, _s, t, l) => claimPage(c, t, l)))
   hub.post("/account/earlier/code", guard(async (c, s, t, l) => {
-    const email = String((await c.req.parseBody()).email ?? "").trim().slice(0, 254)
-    try { await s.customer("POST", "/account/claim/email-code", { email, locale: l }, { central: true }); return claimPage(c, t, l, { ok: true, text: v2Text(l).claim_sent }, email) }
-    catch (e) { return claimPage(c, t, l, claimMsg(e, l), email) }
+    const body = await c.req.parseBody(), email = String(body.email ?? "").trim().slice(0, 254), next = claimNext(c, body.next)
+    try { await s.customer("POST", "/account/claim/email-code", { email, locale: l }, { central: true }); return claimPage(c, t, l, { ok: true, text: v2Text(l).claim_sent }, email, next) }
+    catch (e) { return claimPage(c, t, l, claimMsg(e, l), email, next) }
   }))
   hub.post("/account/earlier", guard(async (c, s, t, l) => {
-    const f = await c.req.parseBody(), email = String(f.email ?? "").trim().slice(0, 254), password = String(f.password ?? ""), code = String(f.code ?? "").trim()
+    const f = await c.req.parseBody(), email = String(f.email ?? "").trim().slice(0, 254), password = String(f.password ?? ""), code = String(f.code ?? "").trim(), next = claimNext(c, f.next)
     try {
       const r = await s.customer("POST", "/account/claim/earlier", password ? { email, password } : { email, code }, { central: true })
       if (r.token) setCookie(c, "sedra_ct", r.token, { ...P, maxAge: cookieMaxAge(r.token) })
-      return c.redirect("/account/orders?claimed=1", 303)
-    } catch (e) { return claimPage(c, t, l, claimMsg(e, l), email) }
+      return c.redirect(next || "/account/orders?claimed=1", 303)
+    } catch (e) { return claimPage(c, t, l, claimMsg(e, l), email, next) }
   }))
   hub.post("/account/claim", guard(async (c, s, t) => { const r = await s.customer("POST", "/account/claim-orders", {}, { central: true }); return page(c, t.orders, "/orders", <><div class="alert ok">{r.claimed} {t.claimed}</div><a class="btn" href="/account/orders">{t.orders}</a></>) }))
   hub.get("/account/orders/:id", guard(async (c, s, t, l) => {

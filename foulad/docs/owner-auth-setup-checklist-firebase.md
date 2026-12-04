@@ -185,7 +185,9 @@ phone page then use Core-sent SMS, and no Sedra client calls Identity Toolkit. B
 - the Sedra iOS app build in use sends no Identity Toolkit requests (it ships FirebaseAppCheck only, no FirebaseAuth).
 
 Core checks this step itself: phone stays `test_only` until every public key Core knows (`FIREBASE_WEB_API_KEY`,
-`FIREBASE_IOS_API_KEY`, `FIREBASE_PUBLIC_API_KEYS` on Railway) answers a probe with `API_KEY_SERVICE_BLOCKED`. The
+`FIREBASE_IOS_API_KEY`, `FIREBASE_PUBLIC_API_KEYS` on Railway) answers a probe with `API_KEY_SERVICE_BLOCKED` or `ACCESS_DENIED` for identitytoolkit (403, ErrorInfo domain `googleapis.com`,
+`metadata.service` `identitytoolkit.googleapis.com`, "Permission denied on the service."; Google answers this once Identity
+Toolkit is removed from the key's API restrictions, Guardian F10, 2026-12-04). The
 probe sends an empty request (no number, never an SMS). A key restricted only by HTTP referrer or iOS bundle id does
 NOT pass: those are headers anyone can forge. Neither does `API_KEY_INVALID`: a mistyped or stale copy of a key on
 Railway would otherwise "prove" a lockdown while the real key is open. When you **delete** a client key, remove it

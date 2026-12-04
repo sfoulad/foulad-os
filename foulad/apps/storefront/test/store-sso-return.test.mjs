@@ -5,7 +5,7 @@
  */
 import test from "node:test"
 import assert from "node:assert/strict"
-import { storefront } from "./helpers/harness.mjs"
+import { storefront, cartFixture } from "./helpers/harness.mjs"
 
 const exchanges = (sf) => sf.backend.calls.filter((c) => c.method === "POST" && c.path === "/store/sedra/auth/handoff/exchange")
 const cookie = (r, name) => r.headers.getSetCookie().find((c) => c.startsWith(`${name}=`))
@@ -46,6 +46,24 @@ test("a signed-out session is not retried; a good return signs in and clears the
   assert.ok(cookie(good, "fos_ct"))
   assert.equal(exchanges(ok)[0].body.code_verifier, "verifier")
   assert.match(cookie(good, "fos_sso_retry"), /Max-Age=0/)
+})
+
+test("the cart survives the SSO retry: the cart cookie and the return path are never touched, and the shopper ends on /checkout with the cart attached", async () => {
+  const sf = await storefront()
+  sf.backend.providers = { customer_auth_v2: true, phone: true, apple: true, google: true, email: false, methods: {} }
+  sf.backend.carts.cart_1 = cartFixture()
+  const jar = "fos_cart=cart_1; fos_next=%2Fcheckout"
+  const first = await sf.get("/account/sso?code=one-time", { cookie: jar })
+  assert.equal(first.location, "/account/via/sedra?retry=1")
+  const dropped = (r, name) => r.headers.getSetCookie().some((c) => c.startsWith(`${name}=`) && /Max-Age=0|=;/.test(c))
+  assert.ok(!dropped(first, "fos_cart") && !dropped(first, "fos_next"))
+  const again = await sf.get(first.location, { cookie: `${jar}; fos_sso_retry=1` })
+  assert.equal(again.status, 302); assert.ok(!dropped(again, "fos_cart") && !dropped(again, "fos_next"))
+  assert.equal(new URL(again.location).searchParams.get("cart"), "1", "the central page is told a cart is kept")
+  const good = await sf.get("/account/sso?code=one-time", { cookie: `${jar}; fos_pkce=verifier; fos_sso_retry=1` })
+  assert.equal(good.location, "/checkout")
+  assert.ok(!dropped(good, "fos_cart"))
+  assert.ok(sf.backend.calls.some((c) => c.method === "POST" && c.path === "/store/carts/cart_1/customer"), "the cart is attached to the signed-in account")
 })
 
 test("a browser that does not keep the store's cookies is stopped after one restart (no redirect loop)", async () => {

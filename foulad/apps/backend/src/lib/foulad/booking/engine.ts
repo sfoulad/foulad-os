@@ -75,8 +75,18 @@ export type HoldInput = {
   excludeBookingId?: string
 }
 
+/** Online booking channels (the shopper's own device): guest checkout is prohibited there (owner 2026-12-04). Staff channels (app, mcp, api) are the offline path. */
+export const ONLINE_BOOKING_CHANNELS = ["website", "marketplace"]
+
+/** v2 (flag on, for the booking's business): no online booking without a signed-in customer. The last stop for any caller; the store routes check first. */
+async function assertOnlineCustomer(c: Ctx, tenantId: string | null | undefined, customerId: string | null | undefined) {
+  if (!customerId && (await customerAuthV2ForTenantId(c.container, tenantId ?? c.tenantId))) throw new FouladError("unauthenticated", "Sign in to book", { reason: "sign_in_required" })
+}
+
 /** Creates a temporary hold (or replays an idempotent request). Returns the booking and, for guests, a one-time access token. */
 export async function createHold(c: Ctx, inp: HoldInput) {
+  // D15 (flag on): a hold made on an online channel belongs to a signed-in customer. Staff holds for a caller or walk-in keep their guest details.
+  if (ONLINE_BOOKING_CHANNELS.includes(inp.channel)) await assertOnlineCustomer(c, c.tenantId, inp.customerId)
   const svc = c.container.resolve(BOOKING_MODULE)
   const knex = c.container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   if (inp.idempotencyKey) {
@@ -204,10 +214,12 @@ export async function startPayment(c: Ctx, booking: any, providerId: string, ten
  * Confirms a hold. For deposit/full bookings the payment session is authorized and captured server-side;
  * a browser redirect is never taken as proof of payment.
  */
-export async function confirmHold(c: Ctx, bookingId: string, actor: string, o: { acceptPolicy?: boolean; skipPayment?: boolean } = {}) {
+export async function confirmHold(c: Ctx, bookingId: string, actor: string, o: { acceptPolicy?: boolean; skipPayment?: boolean; online?: boolean } = {}) {
   const svc = c.container.resolve(BOOKING_MODULE)
   const [b] = await svc.listBookings({ id: bookingId, tenant_id: c.tenantId }, { take: 1 })
   if (!b) throw new FouladError("not_found", "Booking not found")
+  // D15 (flag on): the shopper's own confirmation (online: true, set by the store route) needs a booking that belongs to a signed-in customer, also when no money is due.
+  if (o.online) await assertOnlineCustomer(c, b.tenant_id, b.customer_id)
   if (b.status !== "hold") throw new FouladError("conflict", `Booking is ${b.status}`)
   if (b.hold_expires_at && new Date(b.hold_expires_at) < new Date()) {
     await transition(c, b.id, "expired", "system:hold-expiry")

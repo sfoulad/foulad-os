@@ -87,7 +87,9 @@ Facts checked on 2026-11-30 against official documentation:
      may call Identity Toolkit lets anyone send SMS outside them. Core probes each key it is told about
      (`FIREBASE_WEB_API_KEY`, `FIREBASE_IOS_API_KEY`, `FIREBASE_PUBLIC_API_KEYS`) at most hourly per process with
      `accounts:sendVerificationCode` and an **empty body** (no number, so nothing can be sent). Only
-     `API_KEY_SERVICE_BLOCKED` (API restrictions without Identity Toolkit, owner checklist step 10) counts as proof.
+     `API_KEY_SERVICE_BLOCKED`, or a 403 `ACCESS_DENIED` whose ErrorInfo has domain `googleapis.com` and `metadata.service`
+     `identitytoolkit.googleapis.com` (all four must hold; Guardian F10, 2026-12-04), i.e. API restrictions without Identity
+     Toolkit (owner checklist step 10), counts as proof.
      An answer from Identity Toolkit (`public_key_open`), a refusal by a referrer or app restriction, which are
      forgeable headers, or `API_KEY_INVALID` (Core's copy of the key may be mistyped or stale while the real key is
      open; a deleted key is removed from the probe list instead) (`public_key_not_proven`), a network error or a
