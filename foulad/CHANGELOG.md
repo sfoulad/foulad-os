@@ -1,5 +1,9 @@
 # Sedra changelog
 
+## Unreleased (Website Studio: contract additions requested by Apple)
+
+- Core, additive: `website.themes.list` / `website.themes.get` carry `studio: true|false` (the theme renders `data-sedra-id` / `data-sedra-path`; today `sedra`). `website.schema` part `studio` adds `addressing.studio_themes`, `sections.fields` (per section type: field `type`, `localized`, `optional`, enum `values`, derived from the live schemas) and `profile_owned.paths` (from the lists behind `profile_owned_key`). The contract now names `website.generation_schema` as the source of `allowed_sections`, states that the appearance key is `branding.appearance` (no `color_scheme`), and gives the `warnings` shapes of `apply_template` (strings) and `update_draft` (objects). No existing field changes.
+
 ## Unreleased (guest checkout audit for the platform admin)
 
 - Core (owner G1, 2026-12-03): `GET /sedra/app/admin/checkout/guest-audit` (super admin) and the platform-only capability
