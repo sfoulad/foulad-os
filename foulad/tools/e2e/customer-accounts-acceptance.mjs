@@ -93,12 +93,10 @@ await check("providers and passwordless email: real addresses need an email prov
     assert(login.status === 403 && login.json.code === "customer_sign_in_method_retired", `password sign-in ${login.status}`)
     // A wrong code is refused (the code is never printed); the right one signs in; a second sign-in is the same account.
     // Sign in first: a refusal here (missing variables, captcha, App Check) is reported by name, not as a bare status.
-    const first = await signInQaCustomer({ base: BASE, publishableKey: PK })
-    const q = qaPhoneFromEnv()
-    const start = await http("POST", "/sedra/customer/auth/phone/start", { pk: PK, body: { phone: q.phone, recaptcha: { version: "v2", token: QA_TEST_NUMBER_RECAPTCHA_PLACEHOLDER } } })
-    assert(start.status === 200 && start.json.verification_id, `phone start ${start.status} reason ${start.json?.error?.details?.reason}`)
-    const wrong = await http("POST", "/sedra/customer/auth/phone/verify", { pk: PK, body: { verification_id: start.json.verification_id, code: q.code === "000000" ? "111111" : "000000" } })
-    assert(wrong.status === 401 && wrong.json.error.details.reason === "invalid_code", `wrong code ${wrong.status}`)
+    // One code request (per-number limits apply to test numbers too): the wrong code is refused on the same verification, then the
+    // right one signs in; a later sign-in (the cached session of this run) is the same account.
+    const first = await signInQaCustomer({ base: BASE, publishableKey: PK, wrongCodeFirst: true })
+    assert(first.wrongCode.status === 401 && first.wrongCode.reason === "invalid_code", `wrong code ${first.wrongCode.status} ${first.wrongCode.reason}`)
     const again = await signInQaCustomer({ base: BASE, publishableKey: PK })
     assert(first.customer_id === again.customer_id, "second sign-in made a duplicate account")
     ctx.A = { ...again }

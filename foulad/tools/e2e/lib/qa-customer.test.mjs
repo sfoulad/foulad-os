@@ -176,3 +176,19 @@ test("without QA_SESSION_CACHE nothing is cached", async () => {
     assert.equal(s.calls.filter((c) => c.url === "/sedra/customer/auth/phone/start").length, 2)
   } finally { await s.close() }
 })
+
+test("wrongCodeFirst: one phone/start; the wrong code is refused on that verification, then the right code signs in", async () => {
+  const s = await serve(({ url, body }) => {
+    if (url === "/sedra/customer/auth/phone/start") return { status: 200, json: { verification_id: "pv_abcdefgh" } }
+    if (url === "/sedra/customer/auth/phone/verify") return body.code === CODE ? { status: 200, json: { token: "tok", customer_id: "cus_1" } } : { status: 401, json: { error: { details: { reason: "invalid_code" } } } }
+  })
+  try {
+    const r = await signInQaCustomer({ base: s.base, publishableKey: PK, env: ENV, wrongCodeFirst: true })
+    assert.deepEqual(r, { token: "tok", customer_id: "cus_1", wrongCode: { status: 401, reason: "invalid_code" } })
+    assert.equal(s.calls.filter((c) => c.url === "/sedra/customer/auth/phone/start").length, 1)
+    const verifies = s.calls.filter((c) => c.url === "/sedra/customer/auth/phone/verify")
+    assert.equal(verifies.length, 2)
+    assert.notEqual(verifies[0].body.code, CODE)
+    assert.equal(verifies[0].body.verification_id, verifies[1].body.verification_id)
+  } finally { await s.close() }
+})

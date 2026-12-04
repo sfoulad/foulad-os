@@ -141,10 +141,10 @@ export function clearQaSessionCache({ env = process.env, slot = 1 } = {}) {
   if (f && fs.existsSync(f)) fs.rmSync(f)
 }
 
-export async function signInQaCustomer({ base, publishableKey, env = process.env, slot = 1, fresh = false } = {}) {
+export async function signInQaCustomer({ base, publishableKey, env = process.env, slot = 1, fresh = false, wrongCodeFirst = false } = {}) {
   if (!base) throw new QaCustomerConfigError("signInQaCustomer: base is required")
   if (!publishableKey) throw new QaCustomerConfigError("signInQaCustomer: publishableKey is required (a test business's key puts the request in the QA context)")
-  if (!fresh) {
+  if (!fresh && !wrongCodeFirst) {
     const cached = readCachedSession(env, slot)
     if (cached) {
       const me = await call(base, "GET", "/store/customers/me", { token: cached.token, pk: publishableKey })
@@ -162,6 +162,12 @@ export async function signInQaCustomer({ base, publishableKey, env = process.env
   if (startReason === "app_check_required" || startReason === "app_check_invalid") throw new QaAppCheckRequiredError(phone, startReason)
   const vid = start.json?.verification_id
   if (start.status !== 200 || typeof vid !== "string" || !vid) throw new QaCustomerSignInError("phone/start", start.status, startReason, phone)
+  // wrongCodeFirst: one code request covers the wrong-code check too (a wrong code leaves attempts on the same verification).
+  let wrongCode = null
+  if (wrongCodeFirst) {
+    const w = await call(base, "POST", "/sedra/customer/auth/phone/verify", { pk: publishableKey, body: { verification_id: vid, code: code === "000000" ? "111111" : "000000" } })
+    wrongCode = { status: w.status, reason: w.json?.error?.details?.reason ?? null }
+  }
   const verify = await call(base, "POST", "/sedra/customer/auth/phone/verify", { pk: publishableKey, body: { verification_id: vid, code } }, { retries: 2 })
   const token = verify.json?.token
   const customerId = verify.json?.customer_id
@@ -171,7 +177,7 @@ export async function signInQaCustomer({ base, publishableKey, env = process.env
     throw new QaCustomerSignInError("phone/verify", verify.status, verify.json?.error?.details?.reason, phone)
   }
   writeCachedSession(env, slot, { token, customer_id: customerId })
-  return { token, customer_id: customerId }
+  return wrongCodeFirst ? { token, customer_id: customerId, wrongCode } : { token, customer_id: customerId }
 }
 
 /** Attaches an existing cart to the signed-in customer (a cart created with Authorization: Bearer is attached already). */
