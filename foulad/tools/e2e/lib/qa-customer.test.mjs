@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import http from "node:http"
 import {
   QA_TEST_NUMBER_RECAPTCHA_PLACEHOLDER, QaCaptchaRejectedError, QaCustomerConfigError, QaCustomerSignInError,
-  confirmCheckout, maskPhone, qaCheckoutPolicy, qaPhoneFromEnv, signInQaCustomer,
+  QaAppCheckRequiredError, checkoutSettingsMismatches, confirmCheckout, guestRefusalMismatch, maskPhone, qaCheckoutPolicy, qaPhoneFromEnv, signInQaCustomer,
 } from "./qa-customer.mjs"
 
 const PHONE = "+16505550102"
@@ -100,4 +100,39 @@ test("the checkout policy probe reads customer_auth_v2 from a cart's policy; the
     const c = await confirmCheckout({ base: s.base, publishableKey: PK, cartId: "cart_1", token: "tok" })
     assert.deepEqual(c.headers, { "x-sedra-checkout-confirmation": "sdr_cc_x" })
   } finally { await s.close() }
+})
+
+test("app_check_required at phone/start: a specific error that says why, no retry, number and code absent", async () => {
+  for (const reason of ["app_check_required", "app_check_invalid"]) {
+    const s = await serve(() => ({ status: 401, json: { error: { code: "unauthenticated", details: { reason } } } }))
+    try {
+      await assert.rejects(() => signInQaCustomer({ base: s.base, publishableKey: PK, env: ENV }), (e) => {
+        assert.ok(e instanceof QaAppCheckRequiredError)
+        assert.equal(e.reason, reason)
+        assert.match(e.message, /qa mode/)
+        assert.ok(!e.message.includes(PHONE) && !e.message.includes(CODE))
+        return true
+      })
+      assert.equal(s.calls.length, 1, "start is not retried and verify is never reached")
+    } finally { await s.close() }
+  }
+})
+
+test("guestRefusalMismatch: only 401 with reason sign_in_required passes", () => {
+  assert.equal(guestRefusalMismatch({ status: 401, json: { code: "sign_in_required", error: { details: { reason: "sign_in_required" } } } }), null)
+  assert.equal(guestRefusalMismatch({ status: 401, json: { error: { details: { reason: "sign_in_required" } } } }), null)
+  assert.match(guestRefusalMismatch({ status: 200, json: {} }), /expected 401 sign_in_required, got 200/)
+  assert.match(guestRefusalMismatch({ status: 403, json: { error: { code: "forbidden", details: { reason: "customer_sign_in_method_retired" } } } }), /got 403 reason customer_sign_in_method_retired code forbidden/)
+  assert.match(guestRefusalMismatch({ status: 401, json: { error: { details: { reason: "contact_unverified" } } } }), /reason contact_unverified/)
+  assert.match(guestRefusalMismatch(undefined), /no response/)
+})
+
+test("checkoutSettingsMismatches: the prohibited-guest values pass, the old ones are named", () => {
+  assert.deepEqual(checkoutSettingsMismatches({ guest_checkout: false, sign_in_required: true, policy: "sign_in_required", guest_checkout_prohibited: true, sign_in_available: true }), [])
+  const old = checkoutSettingsMismatches({ guest_checkout: true, sign_in_required: false, policy: "guest_allowed_until_v2" })
+  assert.equal(old.length, 4)
+  assert.match(old[0], /guest_checkout is true, expected false/)
+  assert.match(old[2], /policy is "guest_allowed_until_v2"/)
+  assert.equal(checkoutSettingsMismatches(undefined).length, 4)
+  assert.equal(checkoutSettingsMismatches({ guest_checkout: false, sign_in_required: true, policy: "sign_in_required" }).length, 1, "an older Core without guest_checkout_prohibited is reported")
 })

@@ -50,6 +50,20 @@ export class QaCaptchaRejectedError extends Error {
     this.reason = "captcha_failed"
   }
 }
+/**
+ * Core answered phone/start with app_check_required or app_check_invalid. The suites send no App Check token (an automated client
+ * cannot mint one). Core relaxes that only for a fictional test number in a QA context in qa mode (flow.ts appCheckExempt:
+ * customerAuthV2Mode === "qa"); with SEDRA_CUSTOMER_AUTH_V2=1 the exemption does not apply. Never retried; not a test defect.
+ */
+export class QaAppCheckRequiredError extends Error {
+  constructor(phone, reason) {
+    super(`Core refused the QA test-number sign-in for ${maskPhone(phone)} at phone/start: reason ${reason}. The suite sends no App Check token. `
+      + "Core exempts a fictional test number from App Check only in qa mode (SEDRA_CUSTOMER_AUTH_V2=qa); with SEDRA_CUSTOMER_AUTH_V2=1 the exemption is off, "
+      + "so this sign-in cannot work until Core allows it for a test number on a test business (or the target runs in qa mode). Not retried.")
+    this.name = "QaAppCheckRequiredError"
+    this.reason = reason
+  }
+}
 export class QaCustomerSignInError extends Error {
   constructor(step, status, reason, phone) {
     super(`QA customer sign-in failed at ${step} for ${maskPhone(phone)}: HTTP ${status}${reason ? ` reason ${reason}` : ""}`)
@@ -106,6 +120,7 @@ export async function signInQaCustomer({ base, publishableKey, env = process.env
   }, { retries: 3 })
   const startReason = start.json?.error?.details?.reason
   if (startReason === "captcha_failed") throw new QaCaptchaRejectedError(phone)
+  if (startReason === "app_check_required" || startReason === "app_check_invalid") throw new QaAppCheckRequiredError(phone, startReason)
   const vid = start.json?.verification_id
   if (start.status !== 200 || typeof vid !== "string" || !vid) throw new QaCustomerSignInError("phone/start", start.status, startReason, phone)
   const verify = await call(base, "POST", "/sedra/customer/auth/phone/verify", { pk: publishableKey, body: { verification_id: vid, code } }, { retries: 2 })
@@ -161,4 +176,30 @@ export async function confirmCheckout({ base, publishableKey, cartId, token }) {
   if (r.status !== 200 || !c?.token) throw new Error(`checkout confirmation for cart ${cartId} failed: HTTP ${r.status}${r.json?.error?.details?.reason ? ` reason ${r.json.error.details.reason}` : ""}`)
   if (c.can_confirm !== true) throw new Error(`checkout confirmation for cart ${cartId}: Core says the cart cannot be confirmed (stock or payment amount)`)
   return { token: c.token, headers: { [CHECKOUT_CONFIRMATION_HEADER]: c.token }, total: c.total, currency_code: c.currency_code }
+}
+
+/**
+ * Whether a response is Core's guest refusal: 401 with details.reason sign_in_required (cart payment session and completion, and
+ * online booking hold, confirm and payment all use it). Returns null when it is, else a short description of what came back, for the
+ * assertion message. Pure; never prints a body.
+ */
+export function guestRefusalMismatch(r) {
+  const reason = r?.json?.error?.details?.reason ?? null
+  if (r?.status === 401 && reason === "sign_in_required") return null
+  return `expected 401 sign_in_required, got ${r?.status ?? "no response"}${reason ? ` reason ${reason}` : ""}${r?.json?.error?.code ? ` code ${r.json.error.code}` : ""}`
+}
+
+/**
+ * What a business's public checkout settings must report once guest checkout is prohibited platform-wide (owner 2026-12-04, customer
+ * authentication v2 on): guest_checkout false, sign_in_required true, policy "sign_in_required", guest_checkout_prohibited true. Takes
+ * the `checkout` object of GET /store/foulad/tenant and returns the list of mismatches (empty when it conforms). Pure.
+ */
+export function checkoutSettingsMismatches(checkout) {
+  const c = checkout ?? {}
+  const out = []
+  if (c.guest_checkout !== false) out.push(`guest_checkout is ${JSON.stringify(c.guest_checkout)}, expected false`)
+  if (c.sign_in_required !== true) out.push(`sign_in_required is ${JSON.stringify(c.sign_in_required)}, expected true`)
+  if (c.policy !== "sign_in_required") out.push(`policy is ${JSON.stringify(c.policy)}, expected "sign_in_required"`)
+  if (c.guest_checkout_prohibited !== true) out.push(`guest_checkout_prohibited is ${JSON.stringify(c.guest_checkout_prohibited)}, expected true`)
+  return out
 }
