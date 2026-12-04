@@ -12,6 +12,14 @@ on:
         description: "Afterwards, start the production acceptance (MCP checklist) run"
         type: boolean
         default: true
+      override_acceptance_failure:
+        description: "Deploy although the latest foulad-production-acceptance run on foulad/main failed (needs override_reason)"
+        type: boolean
+        default: false
+      override_reason:
+        description: "Required with override_acceptance_failure: why this deploy may go ahead (logged in the run summary)"
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -20,7 +28,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A failed mandatory post-deployment acceptance blocks further deployments until a later acceptance run succeeds, or
+  # the dispatcher overrides it with a reason. Runs before the production-deploy environment approval is requested.
+  acceptance-gate:
+    if: github.repository == 'sfoulad/sedra' && github.ref == 'refs/heads/foulad/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Latest production acceptance on foulad/main must not have failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OVERRIDE: ${{ inputs.override_acceptance_failure }}
+          REASON: ${{ inputs.override_reason }}
+        run: |
+          # The newest finished run that passed or failed (runs skipped or cancelled say nothing about the deployed build).
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/foulad-production-acceptance.yml/runs?status=completed&per_page=30" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][0] | if . == null then "none" else "\(.conclusion) \(.html_url)" end')
+          conclusion="${latest%% *}"
+          echo "Latest foulad-production-acceptance result: $latest"
+          [ "$conclusion" = "failure" ] || { echo "Gate open (latest acceptance: $conclusion)."; exit 0; }
+          if [ "$OVERRIDE" = "true" ]; then
+            if [ -z "${REASON//[[:space:]]/}" ]; then echo "::error::override_acceptance_failure needs a non-empty override_reason."; exit 1; fi
+            echo "::warning::Production acceptance failure overridden by @$GITHUB_ACTOR: $REASON"
+            { echo "### Acceptance gate overridden"; echo "- by @$GITHUB_ACTOR"; echo "- failed run: ${latest#* }"; echo "- reason: $REASON"; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::error::The latest production acceptance run on foulad/main FAILED (${latest#* }). Deployments are blocked until a later run succeeds. To go ahead anyway, re-run with override_acceptance_failure=true and an override_reason."
+          exit 1
+
   deploy:
+    needs: acceptance-gate
     if: github.repository == 'sfoulad/sedra' && github.ref == 'refs/heads/foulad/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20

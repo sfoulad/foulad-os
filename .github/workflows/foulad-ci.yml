@@ -11,6 +11,9 @@
 #   documentation only (nothing). Any other path, a lockfile, foulad/docs/contracts/**, foulad/tools/**, .github/** or
 #   foulad/packages/** runs everything. Unmatched paths run everything (default to full).
 # - Any backend change runs the FULL backend: build + unit, all four integration shards and the acceptance suites.
+# - There is no native merge queue, so: the PR run covers the changed areas, and the push to foulad/main ALWAYS runs the
+#   full suite on the merged tree (never skipped because the PR head was green on an older base). Railway "Wait for CI"
+#   (owner setting) makes that run gate the backend deploy; see foulad/docs/release-and-qa-runbook.md.
 name: foulad-ci
 on:
   push:
