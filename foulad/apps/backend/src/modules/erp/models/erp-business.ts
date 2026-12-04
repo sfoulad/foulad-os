@@ -14,8 +14,13 @@ export const ErpBusiness = model
     state: model.enum(["requested", "provisioning", "ready", "suspended", "failed"]).default("requested"),
     requested_at: model.dateTime(),
     state_changed_at: model.dateTime(),
-    /** The ERP site's company name, reported by the ERP side when it is known; sent as `company` in apply_event. */
+    /** The ERP site's company name, read from ERP's status endpoint once the site is active (informational: the endpoint resolves the company itself). */
     erp_company: model.text().nullable(),
+    /** The ERP provisioning agent's step (requested, db_ready, registered, configured, active), as last reported. */
+    erp_step: model.text().nullable(),
+    /** Provisioning calls made since the last success, and when the next one may be made (backoff). */
+    provision_attempts: model.number().default(0),
+    provision_next_at: model.dateTime().nullable(),
     /** A reason code only (never a message from the ERP body). */
     last_error_reason: model.text().nullable(),
   })
