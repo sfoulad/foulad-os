@@ -14,6 +14,7 @@ import { customerAuthV2 } from "./customer-auth-v2"
 import { assertQaCustomerAllowed } from "./qa-customer"
 import { testEmailSql } from "./test-accounts"
 import { testBusinessSql } from "./test-business"
+import { SERVING_FILTER, isPlatformHost } from "./custom-domain-policy"
 
 /**
  * Central Sedra customers. One platform-wide identity: the Medusa customer (registered = has_account, signs in with
@@ -298,8 +299,9 @@ export async function tenantOfHost(c: C, host: string) {
   const addr = /^sedra\.one\/([a-z0-9-]{3,40})$/.exec(host.toLowerCase())
   if (addr) { const r = await resolveAddress(c, addr[1]); return r?.tenantId ?? null }
   const h = host.toLowerCase().replace(/:\d+$/, "")
-  const [d] = await c.resolve(WEBSITE_MODULE).listDomains({ hostname: h, status: ["active", "verified", "provisioning"] }, { take: 1 })
-  if (d) return d.tenant_id as string
+  // A custom domain is a handoff target only while active (its own business's domain); legacy Sedra subdomain rows keep working.
+  const [d] = await c.resolve(WEBSITE_MODULE).listDomains({ hostname: h, ...SERVING_FILTER }, { take: 1 })
+  if (d && !(d.kind === "custom" && isPlatformHost(h))) return d.tenant_id as string
   const m = /^([a-z0-9-]+)\.sedra\.one$/.exec(h)
   if (m) {
     const [t] = await c.resolve(TENANT_MODULE).listTenants({ handle: m[1] === "foulad" ? "foulad-store" : m[1] === "midad" ? "midad-store" : m[1] === "market" ? "foulad-market" : m[1] }, { take: 1 })

@@ -148,6 +148,7 @@ Owner decision (2026-11-29): subdomains are for Sedra services (api, media, mark
 - The Sedra Marketplace keeps `market.sedra.one` and has no path address. Test businesses have addresses but are never served.
 - Routing: the `sedra-site` worker (sedra.one) forwards any first path segment that is not a Sedra page to the `sedra-sites` storefront worker through a service binding (no extra hosting). The storefront resolves the address (`/sedra/sites/resolve?address=`), strips the prefix, renders, and puts the prefix back on links, form actions, redirects and cookie paths.
 - HTTPS comes from the existing sedra.one certificate; no DNS records per merchant.
+- Custom domains (Cloudflare for SaaS, self-service, automatic verification and SSL): see `docs/cloudflare-custom-domains.md`. The Worker serves a custom host only when Core says it is active and the answer is for that host (`src/host-routing.ts`).
 - Canonical URL: the primary active custom domain, else the address URL (`website_url` on `/store/sedra/tenant`). Older hosts such as foulad.sedra.one keep working and point their canonical tags there.
 - Isolation on the shared origin: storefront pages run no JavaScript (CSP `script-src 'none'`), merchant content is always escaped (no raw HTML), cookies are HttpOnly and scoped to `/<address>`. Never allow merchant-supplied scripts or raw HTML on sedra.one; a merchant that needs that must use a custom domain.
 
