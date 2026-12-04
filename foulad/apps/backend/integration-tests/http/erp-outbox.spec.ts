@@ -7,7 +7,7 @@ import { TENANT_MODULE } from "../../src/modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { erpBusinessId, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
-import { deliverDue, enqueueErpEvent, erpSyncStatus, retryFailedErpEvents, ERP_BACKOFF_BASE_MS, ERP_DELIVERY_CAPABILITY, type Sender } from "../../src/lib/foulad/erp/outbox"
+import { deliverDue, enqueueErpEvent, erpSyncStatus, retryFailedErpEvents, ERP_BACKOFF_BASE_MS, ERP_DELIVERY_CAPABILITY, type ErpActor, type Sender } from "../../src/lib/foulad/erp/outbox"
 import { emitOrderInvoiced } from "../../src/lib/foulad/erp/emit"
 import type { ErpOutcome } from "../../src/lib/foulad/erp/client"
 import erpOrderInvoiced from "../../src/subscribers/erp-order-invoiced"
@@ -27,7 +27,7 @@ medusaIntegrationTestRunner({
       const ON = { ...process.env, SEDRA_ERP_SYNC: "1" } as NodeJS.ProcessEnv
       const OFF = { ...process.env, SEDRA_ERP_SYNC: "" } as NodeJS.ProcessEnv
       const CFG = { url: "http://erp-gateway.invalid", keyId: "core-test", secret: "not-a-real-secret", timeoutMs: 2000 }
-      const SYSTEM = { type: "system" as const, id: null, correlation_id: null }
+      const SYSTEM: ErpActor = { type: "system", id: null, correlation_id: null }
       const t: Record<string, any> = {}
       const c = () => getContainer()
       const erp = () => c().resolve(ERP_MODULE) as any
