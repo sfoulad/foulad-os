@@ -720,24 +720,30 @@ await check("theme store: catalogue, favourites, preview with real products, sch
     assert(r.status === 403, `${m} ${path} as an outsider -> ${r.status}`)
   }
 })
-await check("domains: reserved names refused, subdomain, custom domain ownership proof, no takeover, no secret leak", async () => {
+await check("domains: platform hosts refused, custom domain ownership proof, unproven claims never block the owner, verified claims never taken over, no secret leak", async () => {
   const W = "qa-shop"
-  const reserved = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: "api.sedra.one" } })
-  assert(reserved.status === 409, `reserved -> ${reserved.status}`)
-  const sub = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: `qa-${rid()}.sedra.one` } })
-  assert(sub.status === 200 && sub.json.domain.status === "verified" && sub.json.domain.kind === "sedra_subdomain", JSON.stringify(sub.json).slice(0, 200))
+  // Merchants use sedra.one/<address>; no sedra.one host (reserved or a new subdomain) can be claimed as a domain.
+  for (const hostname of ["api.sedra.one", `qa-${rid()}.sedra.one`]) {
+    const r = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname } })
+    assert(r.status === 400 && JSON.stringify(r.json).includes("platform_host"), `${hostname} -> ${r.status} ${JSON.stringify(r.json).slice(0, 160)}`)
+  }
   const host = `shop-${rid()}.example.com`
   const cust = await http("POST", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token, body: { hostname: host } })
   assert(cust.status === 200 && cust.json.domain.status === "pending_verification" && cust.json.instructions.records.some((r) => r.type === "TXT" && /^sedra-verify=/.test(r.value)), JSON.stringify(cust.json).slice(0, 250))
-  const steal = await http("POST", `/sedra/app/businesses/qa-market/domains`, { token: ctx.super.access_token, body: { hostname: host } })
-  assert(steal.status === 409, `takeover -> ${steal.status}`)
   const chk = await http("POST", `/sedra/app/businesses/${W}/domains/${cust.json.domain.id}/check`, { token: ctx.super.access_token })
-  assert(chk.status === 200 && chk.json.domain.status === "pending_verification" && chk.json.provisioning, "no TXT → still pending")
+  assert(chk.status === 200 && chk.json.domain.status === "pending_verification" && chk.json.provisioning, "no TXT -> still pending")
   const list = (await http("GET", `/sedra/app/businesses/${W}/domains`, { token: ctx.super.access_token })).json
   assert(!JSON.stringify(list).includes("verification_token"), "token field never returned")
   const prim = await http("POST", `/sedra/app/businesses/${W}/domains/${cust.json.domain.id}/primary`, { token: ctx.super.access_token })
   assert(prim.status === 409, "unverified domain cannot be primary")
-  for (const id of [sub.json.domain.id, cust.json.domain.id]) assert((await http("POST", `/sedra/app/businesses/${W}/domains/${id}/remove`, { token: ctx.super.access_token })).status === 200, "remove")
+  // An unproven claim never blocks the real owner: another business gets its own claim with a new ownership token,
+  // and the first business no longer sees it (it cannot verify or remove the other business's claim).
+  const other = await http("POST", `/sedra/app/businesses/qa-market/domains`, { token: ctx.super.access_token, body: { hostname: host } })
+  const txt = (x) => x.json.instructions.records.find((r) => r.type === "TXT" && /^sedra-verify=/.test(r.value))?.value
+  assert(other.status === 200 && other.json.domain.status === "pending_verification" && txt(other) && txt(other) !== txt(cust), `pending takeover -> ${other.status}`)
+  const gone = await http("POST", `/sedra/app/businesses/${W}/domains/${cust.json.domain.id}/check`, { token: ctx.super.access_token })
+  assert(gone.status === 404, `first business still controls the claim: ${gone.status}`)
+  assert((await http("POST", `/sedra/app/businesses/qa-market/domains/${other.json.domain.id}/remove`, { token: ctx.super.access_token })).status === 200, "remove")
 })
 
 // Leave no pending seller application behind (production runs skip the admin decision above): the applicant withdraws

@@ -28,6 +28,7 @@ import { cartTotalsNote, priceBasis, shippingChosen, vatStale } from "./totals"
 import { applyUnavailable, pageOf, parsePage, parseSort, sortListing, unavailablePolicy } from "./listing"
 import { descendantIds } from "./nav"
 import { alternates, clip, defaultLocaleOf, publicPath, variantUrl } from "./seo"
+import { keyForHost } from "./host-routing"
 import { breadcrumbJsonLd, compact, productJsonLd } from "./jsonld"
 
 type C = Context<{ Bindings: Env }>
@@ -49,7 +50,7 @@ app.use("*", async (c, next) => {
   let hit = hostCache.get(host)
   if (!hit || Date.now() - hit.at > 60_000) {
     const j: any = await resolveSite(c.env, { host }, { host, base: "", locale: "default", currency: "default" })
-    hit = { at: Date.now(), key: j?.publishable_key ?? null }
+    hit = { at: Date.now(), key: keyForHost(host, j) }
     if (hostCache.size > 1000) hostCache.clear()
     hostCache.set(host, hit)
   }
