@@ -1,5 +1,17 @@
 # Sedra changelog
 
+## Unreleased (guest checkout audit for the platform admin)
+
+- Core (owner G1, 2026-12-03): `GET /sedra/app/admin/checkout/guest-audit` (super admin) and the platform-only capability
+  `platform.guest_checkout_audit` (Sedra app channel only, never AI connections; ADR 0015). Read-only. Lists the production
+  businesses that explicitly allow guest checkout (`settings.checkout.guest_checkout = true`; they keep it under customer
+  authentication v2), with `checked` (production businesses; QA and test businesses excluded), `count`,
+  `sign_in_required_explicitly`, `platform_default`, `customer_auth_v2` and `generated_at`. Each item: `id`, `handle`,
+  `name`, `status` (the business status). `truncated` is true when there are more businesses than one read covers.
+- Web admin (api.sedra.one/app, Sedra page): a **Guest checkout** tab shows the same report from
+  `GET /admin/foulad/checkout/guest-audit` (admin user session, platform administrators only, server-checked; same
+  function as the app endpoint). Merchants, API clients and AI connections are refused.
+
 ## Unreleased (storefront: official Google and Apple buttons and the checkout sign-in page)
 
 - Storefront, customer authentication v2 (owner, 2026-12-03). **One sign-in component everywhere.** The store's `/account/login`, the central `sedra.one/account/signin` (and the alternates under its mobile number page) and the new checkout sign-in page all render the same `SignInPanel`: the mobile number first (only when Core reports it operational), then Google, then Apple. The "Sedra account" button and any password entry are gone from this experience; a small line, "Had an account with an email and password? Recover it", leads to the guarded `sedra.one/account/earlier` page where an earlier account is connected after signing in with a new method.
