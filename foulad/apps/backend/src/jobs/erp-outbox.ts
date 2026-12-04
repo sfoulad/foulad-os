@@ -1,15 +1,20 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
 import { scheduledJob, withHeartbeat } from "../lib/foulad/jobs"
 import { deliverDue, erpSyncEnabled } from "../lib/foulad/erp/outbox"
+import { provisionPass } from "../lib/foulad/erp/provision"
 
 /**
- * Delivers the Core to ERP financial event outbox (ADR 0021). Off unless SEDRA_ERP_SYNC is set; without the gateway
- * variables rows simply wait. The heartbeat (jobs.status, platform admins) carries the pass counts, dead letters
- * included.
+ * Provisions and delivers the Core to ERP event outbox (ADR 0021). Off unless SEDRA_ERP_SYNC is set; without the gateway
+ * variables rows simply wait. One pass moves each requested business one provisioning step, then delivers due events of
+ * businesses that are ready. The heartbeat (jobs.status, platform admins) carries the pass counts, dead letters included.
  */
 async function erpOutbox(container: MedusaContainer) {
   if (!erpSyncEnabled()) return
-  await withHeartbeat(container, "sedra-erp-outbox", async () => deliverDue(container))
+  await withHeartbeat(container, "sedra-erp-outbox", async () => {
+    const provisioning = await provisionPass(container)
+    const delivery = await deliverDue(container)
+    return { provisioning, ...delivery }
+  })
 }
 
 export default scheduledJob(erpOutbox)

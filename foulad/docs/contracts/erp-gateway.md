@@ -1,89 +1,112 @@
 # ERP gateway contract (Core side)
 
-Mirrors `gateway/sedra_erp_gateway.py` and `adapter/sedra_erp_adapter.py` in sfoulad/sedra-erp (read at its default
-branch on 2026-12-04). The ERP repository is authoritative; this page records what Core sends. Decision: ADR 0021.
+Mirrors sfoulad/sedra-erp as published in its open PRs #9 (foundation: signed endpoint, business binding, actor
+attribution), #10 (provisioner, merchant profile, customer and product sync, reconcile), #11 (credit notes, refunds,
+deposits) and #12 (PSP clearing, `payout.settled`, `chargeback.opened`), read on 2026-12-04 (#12 head d7a0ee7). The ERP
+repository is authoritative; this page records what Core sends. Decision: ADR 0021. Everything here is behind
+`SEDRA_ERP_SYNC` and limited to businesses with `settings.test_business === true`. Real merchant financial activation is
+not approved.
 
 ## Transport
 
-- Private network only. Core reaches the gateway at `SEDRA_ERP_GATEWAY_URL`; it never calls ERPNext directly.
-- Allowlist (exact method and path): `POST /api/method/sedra_erp.api.apply_event`, `GET /api/method/ping` (public).
-  Anything else answers 404 without reaching ERPNext. Redirects are never followed by Core.
-- Body at most 256 KiB, `Content-Type: application/json`, no chunked encoding.
+- Private network only (`SEDRA_ERP_GATEWAY_URL`). Core never calls ERPNext and exposes no ERP endpoint; ERP capabilities
+  stay in the MCP gateway (`accounting.sync_status`, `accounting.retry_failed` with approval).
+- Paths: `POST /v1/provision`, `GET /v1/provision_status`, `POST /api/method/sedra_erp.api.apply_event`,
+  `GET /api/method/sedra_erp.api.status`, `POST /api/method/sedra_erp.api.reconcile`, `GET /api/method/ping` (public).
+- Redirects are never followed. Body at most 256 KiB for events (1 MiB for provisioning).
 
 ## Signed headers
 
 | Header | Value |
 | --- | --- |
-| `X-Sedra-Key-Id` | `SEDRA_ERP_KEY_ID` (Core's service identity) |
-| `X-Sedra-Timestamp` | Unix seconds; the gateway accepts 120 s either way |
-| `X-Sedra-Nonce` | 32 hex characters from a CSPRNG (at most 64, used once) |
-| `X-Sedra-Business` | The business's ERP id, `^[a-z0-9]{4,40}$` (Core: `"sb"` + 30 hex of sha256(tenant id), stored once) |
+| `X-Sedra-Key-Id` | `SEDRA_ERP_KEY_ID` |
+| `X-Sedra-Timestamp` | Unix seconds (window 120 s) |
+| `X-Sedra-Nonce` | 32 hex characters, fresh for every attempt |
+| `X-Sedra-Business` | `"sb"` + 30 hex of sha256(tenant id), stored once per tenant |
 | `X-Sedra-Signature` | hex HMAC-SHA256(`SEDRA_ERP_SIGNING_SECRET`, `METHOD\nPATH\nBUSINESS\nTIMESTAMP\nNONCE\nsha256hex(body)`) |
 
-`erp-client.unit.spec.ts` reproduces the Python `signing_string()` and `sign()` byte for byte with a fixed vector.
+`X-Sedra-Request-Id` is sent unsigned for tracing. `erp-client.unit.spec.ts` reproduces the Python signing byte for byte.
 
-## apply_event body
+## apply_event envelope (PR #9)
 
 ```json
-{ "company": null, "ev": { "type": "order.invoiced", "event_id": "ord_<order id>:invoiced", "...": "..." } }
+{ "event": { "type": "order.invoiced", "event_id": "ord_<order id>:invoiced", "...": "..." },
+  "actor": { "user_id": "<sedra user id | system>", "role": "<owner|manager|staff|ai|system>" },
+  "correlation_id": "<request id, else the event id>" }
 ```
 
-The two keys are the adapter's `apply_event(company, ev)` arguments. `company` is the ERP site's company name when ERP
-has reported it (`foulad_erp_business.erp_company`), otherwise `null` (open question 1).
-
-`order.invoiced`
-
-| Field | Value |
-| --- | --- |
-| `event_id` | `ord_<order id>:invoiced` |
-| `order_id` | Core order id (the adapter's `sedra_order_id`) |
-| `date` | Order date in the business timezone, `YYYY-MM-DD` |
-| `customer_id` or `walkin_key` | Core customer id, or `"walkin"` when the order has no customer |
-| `customer_name` | Customer display name (or `"Walk-in customer"`); no email, phone or address is ever sent |
-| `lines[]` | `{ sku, qty, price }`: `sku` = variant SKU, else variant id, else line id; `price` = net unit price before VAT, after discounts, 3 decimals |
-| `core` | Core's figures for reconciliation, ignored by the adapter: currency, VAT registration, item subtotal, discount, item tax, shipping, total |
-
-`payment.captured`
-
-| Field | Value |
-| --- | --- |
-| `event_id` | `pay_<payment id>:captured` |
-| `order_id` | The order the payment collection belongs to |
-| `date` | Capture date in the business timezone |
-| `amount` | Captured amount, 3 decimals |
-| `psp_fee` | Not sent (Core has no provider fee data yet) |
-| `core` | Currency and provider id, ignored by the adapter |
+- The originating Sedra user goes in `actor` and is kept in the ERP audit trail. Core's outbox keeps the same actor.
+- Idempotency: ERP keys on `event_id`. A retry is a new signed request (new nonce) with the same body. A replay answers
+  `duplicate: true` and counts as applied.
+- Core's own figures (`core`) are kept in `foulad_erp_outbox.meta` and are never sent.
 
 ## Responses and Core's handling
 
+Frappe wraps the answer: `{"message": {"ok": true, "document": "<name>", "duplicate": false}}`.
+
 | Answer | Core |
 | --- | --- |
-| 2xx with `{"message": "<document name>"}` | `applied`, document name stored |
-| 2xx without a document name | retried |
-| network error, timeout, 408, 425, 429, 5xx (502 `upstream` included) | retried with exponential backoff |
-| 403 `{"error":"forbidden"}` (business has no ERP site) | waits, business stays `requested` |
-| any other 4xx (401, 404, 413, 417 `ValidationError` ...) | dead letter, reason `http_<status>[:<exc_type>]` |
+| 200 with `ok` and a document | applied, document stored, `duplicate` recorded |
+| network error, timeout, 408, 425, 429, 500, 502, 503 | retried with exponential backoff |
+| 401 | retried (clock or key rotation) |
+| 403, 422, other 4xx | dead letter, reason `http_<status>:<word>` (no ERP text is stored), audited as `accounting.erp_delivery` |
+| 404 without the gateway body (site not created) | waits |
 
-Only the status and Frappe's `exc_type` class name are kept; ERP messages and bodies are never stored or logged.
+Before any call Core mirrors ERP's validator (`erpContractViolation`); an event ERP would refuse with 422 is kept as a
+dead letter `contract:<field>`. `fixtures/erp-contract-events.json` holds one event per type validated with ERP's own
+`events.py` (PR #12 head).
 
-## Open questions for the ERP side
+## Provisioning (PR #10)
 
-1. `sedra_erp.api.apply_event` is allowlisted but not in the repository. Confirm the whitelisted signature
-   `apply_event(company, ev)` with a JSON body `{company, ev}`, and that it resolves the site's single company when
-   `company` is null (or tell Core where to read the company name).
-2. Response shape: confirm `{"message": "<document name>"}` for both event types.
-3. Provisioning trigger: who creates the site after Core records `requested`, and how ERP reports `provisioning`,
-   `ready` (with the company name), `suspended` and `failed` back to Core.
-4. 403 ambiguity: the gateway's own 403 and an ERPNext `PermissionError` 403 are told apart only by the body. A distinct
-   reason (for example `{"error":"no_site"}`) would make it explicit.
-5. Item mapping: the adapter uses `sku` as the ERPNext `item_code` and posts stock (`update_stock: 1`). Who creates the
-   ERP items for Core variants, and what happens to a line whose SKU has no item (today a permanent 417)?
-6. VAT: the adapter always applies the "Bahrain VAT 10% Sales" template. Core charges VAT only for VAT-registered
-   businesses (`core.vat_registered`). How should an unregistered business's invoice be posted?
-7. Rounding: `price` is a unit price rounded to 3 decimals, so `qty x price` can differ from Core's line total by a
-   few fils. Should Core send line totals instead, or accept the `core` figures as the reconciliation reference?
-8. Shipping charges, refunds and cancellations (credit notes), multiple captures on one payment, booking payments and
-   offline payment records are not emitted in phase A. Which event types should phase B add?
-9. Marketplace orders are posted to the marketplace business's ledger (finance.md: each order counted once there).
-   Should vendor allocations be posted, and to which ledger?
-10. Actor attribution stays in Core. Should `ev` carry an opaque actor reference for the ERP audit trail?
+`requested` -> `POST /v1/provision {profile}` -> `GET /v1/provision_status` (`requested`, `db_ready`, `registered`,
+`configured`, `active`) -> `sedra_erp.api.status` must report the same business id -> `ready`, then master data is
+seeded. One step per business per job pass; failures back off (60 s doubling to 30 min) and after 8 failures the business
+is `failed` until `accounting.retry_failed` asks again. Trigger: the first financial fact of a test business, or
+`settings.erp_profile.auto_provision` on a test business. A profile without commercial registration number or city is
+not sent (`profile_incomplete:<fields>` in `accounting.sync_status`); a test business supplies them in
+`settings.erp_profile`. Only Bahrain and BHD. No delivery happens before `ready`.
+
+## Events: Core source to ERP
+
+| ERP event | `event_id` | Core source and mapping |
+| --- | --- | --- |
+| `profile.updated` | `prof_<erp biz>:v<n>` (first v2) | business profile, VAT registration, tenant; change detected by content hash |
+| `product.upserted` | `prd_<variant id>:v<n>` | one item per variant: sku, names, uom, `tax_class`, category, `is_stock_item` from `manage_inventory` |
+| `product.upserted` (delivery) | `prd_delivery:v<n>` | service item `SEDRA-DELIVERY` for shipping charges |
+| `customer.upserted` | `cus_<customer id>:v<n>` | name, type, VAT number, default billing address; never email or phone |
+| `order.invoiced` | `ord_<order id>:invoiced` | order placed or completed; lines at net unit price, rounding residue as a second line of the same sku, shipping as a delivery line; depends on customer and item events |
+| `payment.captured` | `pay_<payment id>:captured` | captured payment of an order; depends on the invoice; provider from the payment provider (cash, bank_transfer, other for offline) |
+| `deposit.received` | `pay_<payment id>:deposit` | captured payment collection of a booking (no invoice needed) |
+| `order.cancelled` | `ord_<order id>:cancelled` | `order.canceled`; credit note; depends on the invoice |
+| `order.returned` | `ret_<return id>:returned` | `order.return_received`; credit note for received lines |
+| `payment.refunded` | `ref_<refund id>:refunded` | one per refund row, delayed 90 s; waits for open credit notes of the order so VAT is reversed first |
+| `payout.settled` | `psp_<provider>_<ref>:settled` | builder ready; Core has no PSP settlement source yet, nothing is emitted |
+| `chargeback.opened` | `cb_<id>:opened` | builder ready; Core has no chargeback source yet, nothing is emitted |
+
+Bahrain VAT is taken from Core's tax lines (net prices, never recomputed); Core's expected invoice total is in `meta`.
+Delivery order is enforced in SQL (`depends_on` must be applied). A dead-lettered invoice keeps its payment waiting and
+visible in `accounting.sync_status` (`blocked_by_dead_letter`).
+
+## Durability and catch-up
+
+Outbox row first (unique deterministic `event_id`), then delivery with retry. The `sedra-erp-sweep` job (every 10 min)
+re-enqueues invoices, captures, refunds and cancellations of the last 14 days that have no outbox row because the
+subscriber failed, requests ledgers for opted-in test businesses and repeats master data seeding. It then calls
+`sedra_erp.api.reconcile` (at most 500 event ids): matching amounts (within rounding) are recorded, documents ERP lacks
+are re-enqueued, a mismatch is audited. No fact is lost silently and none is duplicated.
+
+## Closed by the published contract
+
+Envelope and endpoint (old 1, 2), provisioning trigger and state reporting (3), item mapping and who creates items (5,
+master data events), actor attribution (10), rounding (7: residue line), shipping, refunds, cancellations, deposits (8),
+retry model and nonce (11).
+
+## Still open for the ERP side
+
+1. Unregistered businesses: the adapter applies the 10% VAT template; how should an invoice of a business with no VAT
+   registration be posted (PR #9/#10)?
+2. `payout.settled` and `chargeback.opened`: which Core data is the source (PSP settlement report rows, provider
+   dispute webhooks)? Core has neither stored yet (PR #12).
+3. Marketplace orders: are vendor allocations posted, and to which ledger (PR #10)?
+4. `psp_fee` on `payment.captured`: Core holds no provider fee; confirm it stays optional (PR #12).
+5. 401 is retried by Core; confirm a signature failure is never permanent (PR #9).

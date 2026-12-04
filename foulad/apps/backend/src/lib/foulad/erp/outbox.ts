@@ -3,8 +3,9 @@ import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { featureEnabled } from "../feature-flags"
-import { applyEvent, erpGatewayConfig, type ErpGatewayConfig, type ErpOutcome } from "./client"
+import { applyEvent, erpGatewayConfig, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
 import { ensureErpBusiness, erpBusinessOf, safeReason } from "./business"
+import { erpContractViolation, type ErpEventType } from "./events"
 
 /**
  * Durable Core to ERP financial event outbox (ADR 0021).
@@ -14,13 +15,18 @@ import { ensureErpBusiness, erpBusinessOf, safeReason } from "./business"
  *  2. the business has settings.test_business === true (synthetic and QA businesses only; real merchants are not
  *     approved). A `qa-` handle alone is not enough.
  *
+ * Delivery order: a row is sent only when the business is `ready` (provisioned, see provision.ts), every event id in its
+ * `depends_on` is `applied` (master data before the invoice that uses it, an invoice before its payment, credit note and
+ * chargeback), and, for a refund, no credit note of the same order is still open. A dead-lettered dependency keeps its
+ * dependents waiting (counted as `blocked` in accounting.sync_status) until it is retried.
+ *
  * Guarantees: one row per deterministic event_id (unique index; a re-emit returns the existing row); a row is
  * `applied` only after a 2xx with the ERP document name, which is stored; ERP unavailability leaves the row
  * pending with exponential backoff; a permanent refusal moves it to the dead letter (`failed_permanent`), recorded in
  * the audit log so it appears in operations.failed; a crash after sending leaves the row `sent` with a lease and it is
  * re-sent after the lease (safe: ERP is idempotent on event_id). Rows are never deleted by this code.
  */
-export type ErpEventType = "order.invoiced" | "payment.captured"
+export type { ErpEventType }
 export type ErpActor = { type: "user" | "ai" | "system"; id: string | null; correlation_id: string | null }
 
 export const ERP_LEASE_MS = 5 * 60_000
@@ -70,10 +76,16 @@ export type EnqueueInput = {
   type: ErpEventType
   eventId: string
   sourceId: string
-  /** The adapter event, or null with `failure` when Core cannot build it (kept as a dead letter, never dropped). */
+  /** The ERP event, or null with `failure` when Core cannot build it (kept as a dead letter, never dropped). */
   event: Record<string, unknown> | null
   failure?: string
   actor: ErpActor
+  /** Event ids that must be applied first. */
+  dependsOn?: string[]
+  /** Core's own figures and bookkeeping (never sent). */
+  meta?: Record<string, unknown> | null
+  /** Do not send before this time (a refund waits a moment for its credit note to be enqueued). */
+  notBefore?: Date
 }
 
 export type EnqueueResult = { status: "skipped"; reason: string } | { status: "created" | "exists"; row: any }
@@ -85,16 +97,20 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   const existing = await findByEventId(c, input.eventId)
   if (existing) return { status: "exists", row: existing }
   const biz = await ensureErpBusiness(c, input.tenantId)
-  const failed = !input.event
-  const payload = input.event ?? { source_id: input.sourceId }
   if (input.event && (input.event.event_id !== input.eventId || input.event.type !== input.type)) throw new Error("ERP event id or type does not match the outbox row")
+  // Core mirrors ERP's validation: an event ERP would refuse with 422 is kept as a dead letter without a call.
+  const violation = input.event ? erpContractViolation(input.event) : null
+  const failure = input.event ? (violation ? `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}` : null) : input.failure ?? "unbuildable"
+  const failed = !!failure
+  const payload = input.event ?? { source_id: input.sourceId }
   let row: any
   try {
     row = await svc(c).createErpOutboxEvents({
       event_id: input.eventId, tenant_id: input.tenantId, erp_business_id: biz.erp_business_id, type: input.type, source_id: input.sourceId, payload,
       actor_type: input.actor.type, actor_id: input.actor.id, correlation_id: input.actor.correlation_id,
-      status: failed ? "failed_permanent" : "pending", attempts: 0, next_attempt_at: new Date(),
-      last_error_reason: failed ? safeReason(input.failure ?? "unbuildable") : null,
+      status: failed ? "failed_permanent" : "pending", attempts: 0, next_attempt_at: input.notBefore ?? new Date(),
+      last_error_reason: failed ? safeReason(failure) : null,
+      depends_on: input.dependsOn ?? [], meta: input.meta ?? null,
     })
   } catch (e) {
     const again = await findByEventId(c, input.eventId)
@@ -117,8 +133,8 @@ export function backoffMs(attempts: number, rand: () => number = Math.random): n
 }
 
 /**
- * Claims due rows atomically (FOR UPDATE SKIP LOCKED): pending or lease-expired sent rows, not of a suspended or
- * failed business, and a payment only after its order's invoice is applied (the adapter settles an existing invoice).
+ * Claims due rows atomically (FOR UPDATE SKIP LOCKED): pending or lease-expired sent rows of a `ready` business whose
+ * dependencies are applied (see the file header for the three rules).
  */
 async function claimDue(c: any, now: Date, limit: number): Promise<string[]> {
   const lease = new Date(now.getTime() + ERP_LEASE_MS)
@@ -127,10 +143,13 @@ async function claimDue(c: any, now: Date, limit: number): Promise<string[]> {
       where id in (
         select o.id from foulad_erp_outbox o
          where o.deleted_at is null and o.status in ('pending', 'sent') and o.next_attempt_at <= ?
-           and not exists (select 1 from foulad_erp_business b where b.tenant_id = o.tenant_id and b.deleted_at is null and b.state in ('suspended', 'failed'))
-           and (o.type <> 'payment.captured' or exists (
-                 select 1 from foulad_erp_outbox i where i.deleted_at is null and i.status = 'applied'
-                    and i.tenant_id = o.tenant_id and i.event_id = 'ord_' || (o.payload->>'order_id') || ':invoiced'))
+           and exists (select 1 from foulad_erp_business b where b.tenant_id = o.tenant_id and b.deleted_at is null and b.state = 'ready')
+           and not exists (
+                 select 1 from jsonb_array_elements_text(coalesce(o.depends_on, '[]'::jsonb)) d(event_id)
+                  where not exists (select 1 from foulad_erp_outbox i where i.deleted_at is null and i.status = 'applied' and i.tenant_id = o.tenant_id and i.event_id = d.event_id))
+           and (o.type <> 'payment.refunded' or not exists (
+                 select 1 from foulad_erp_outbox cn where cn.deleted_at is null and cn.tenant_id = o.tenant_id and cn.type in ('order.returned', 'order.cancelled')
+                    and cn.status in ('pending', 'sent') and cn.payload->>'order_id' = o.payload->>'order_id'))
          order by o.next_attempt_at asc, o.created_at asc
          limit ?
          for update of o skip locked)
@@ -139,7 +158,9 @@ async function claimDue(c: any, now: Date, limit: number): Promise<string[]> {
   return rows.map((r: any) => r.id)
 }
 
-export type Sender = (cfg: ErpGatewayConfig, business: string, company: string | null, ev: Record<string, unknown>) => Promise<ErpOutcome>
+/** The apply_event request as sent: the event, the originating actor and the correlation id (PR #9 envelope). */
+export type ErpRequest = { event: Record<string, unknown>; actor: ErpWireActor; correlation_id: string }
+export type Sender = (cfg: ErpGatewayConfig, business: string, req: ErpRequest) => Promise<ErpOutcome>
 export type DeliverOptions = { env?: NodeJS.ProcessEnv; now?: Date; limit?: number; send?: Sender; config?: ErpGatewayConfig | null; rand?: () => number }
 export type DeliverSummary = { skipped?: string; claimed: number; applied: number; retrying: number; waiting_provisioning: number; dead_lettered: number }
 
@@ -155,7 +176,7 @@ export async function deliverDue(c: any, opts: DeliverOptions = {}): Promise<Del
   out.claimed = ids.length
   if (!ids.length) return out
   const rows = await svc(c).listErpOutboxEvents({ id: ids }, { take: ids.length, order: { created_at: "ASC" } })
-  const send: Sender = opts.send ?? ((cf, b, co, ev) => applyEvent(cf, b, co, ev))
+  const send: Sender = opts.send ?? ((cf, b, r) => applyEvent(cf, b, r.event, r.actor, r.correlation_id))
   for (const row of rows) {
     const r = await deliverOne(c, row, cfg, send, now, env, opts.rand)
     out[r] += 1
@@ -180,13 +201,15 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
   if (ev.event_id !== row.event_id || ev.type !== row.type) return deadLetter(c, row, "payload_mismatch", null)
   let outcome: ErpOutcome
   try {
-    outcome = await send(cfg, biz.erp_business_id, biz.erp_company ?? null, ev)
+    outcome = await send(cfg, biz.erp_business_id, { event: ev, actor: wireActor(row.actor_id, row.actor_type), correlation_id: wireCorrelation(row.correlation_id, row.event_id) })
   } catch {
     outcome = { kind: "retryable", reason: "client_error", status: null }
   }
   if (outcome.kind === "applied") {
-    await svc(c).updateErpOutboxEvents({ id: row.id, status: "applied", erp_document: outcome.document, applied_at: new Date(), last_error_reason: null, last_http_status: outcome.status })
-    if (biz.state === "requested" || biz.state === "provisioning") await svc(c).updateErpBusinesses({ id: biz.id, state: "ready", state_changed_at: new Date() })
+    await svc(c).updateErpOutboxEvents({
+      id: row.id, status: "applied", erp_document: outcome.document, applied_at: new Date(), last_error_reason: null, last_http_status: outcome.status,
+      ...(outcome.duplicate ? { meta: { ...(row.meta ?? {}), erp_duplicate: true } } : {}),
+    })
     return "applied"
   }
   if (outcome.kind === "not_provisioned") return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "waiting_provisioning")
@@ -211,7 +234,7 @@ async function deadLetter(c: any, row: any, reason: string, status: number | nul
 }
 
 /** The dead letter in the existing failed-operations surface (operations.failed reads failed audit rows). */
-async function auditDeadLetter(c: any, row: any) {
+export async function auditDeadLetter(c: any, row: any) {
   try {
     await c.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
       actor_type: row.actor_type === "ai" ? "api_client" : row.actor_type ?? "system", actor_id: row.actor_id ?? "system", tenant_id: row.tenant_id,
@@ -224,7 +247,7 @@ async function auditDeadLetter(c: any, row: any) {
   }
 }
 
-/** accounting.sync_status: provisioning state, outbox counts and the last error reason (reason codes only). */
+/** accounting.sync_status: provisioning state, outbox counts, blocked and reconciliation counts, the last error reason (reason codes only). */
 export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.ProcessEnv = process.env) {
   const biz = await erpBusinessOf(c, tenantId)
   const { rows } = await pg(c).raw(
@@ -236,12 +259,26 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     counts[r.status] = r.n
     if (r.oldest_open && (!oldest || new Date(r.oldest_open) < oldest)) oldest = new Date(r.oldest_open)
   }
+  const { rows: blocked } = await pg(c).raw(
+    `select count(*)::int as n from foulad_erp_outbox o
+      where o.tenant_id = ? and o.deleted_at is null and o.status = 'pending'
+        and exists (select 1 from jsonb_array_elements_text(coalesce(o.depends_on, '[]'::jsonb)) d(event_id)
+                     join foulad_erp_outbox i on i.tenant_id = o.tenant_id and i.event_id = d.event_id and i.deleted_at is null and i.status = 'failed_permanent')`, [tenantId])
+  const { rows: rec } = await pg(c).raw(
+    `select meta->'reconcile'->>'status' as st, count(*)::int as n from foulad_erp_outbox
+      where tenant_id = ? and deleted_at is null and meta->'reconcile' is not null group by 1`, [tenantId])
+  const reconcile: Record<string, number> = { matched: 0, mismatch: 0, erp_missing: 0 }
+  for (const r of rec) reconcile[r.st] = r.n
   const [last] = await svc(c).listErpOutboxEvents({ tenant_id: tenantId, last_error_reason: { $ne: null } }, { take: 1, order: { updated_at: "DESC" } })
   return {
     enabled: erpSyncEnabled(env),
     gateway_configured: !!erpGatewayConfig(env),
-    provisioning: { state: biz?.state ?? "none", erp_business_id: biz?.erp_business_id ?? null, requested_at: biz?.requested_at ?? null, state_changed_at: biz?.state_changed_at ?? null, last_error_reason: biz?.last_error_reason ?? null },
-    outbox: { ...counts, dead_letter: counts.failed_permanent, oldest_open_at: oldest },
+    provisioning: {
+      state: biz?.state ?? "none", erp_business_id: biz?.erp_business_id ?? null, requested_at: biz?.requested_at ?? null, state_changed_at: biz?.state_changed_at ?? null,
+      erp_step: biz?.erp_step ?? null, attempts: biz?.provision_attempts ?? 0, last_error_reason: biz?.last_error_reason ?? null,
+    },
+    outbox: { ...counts, dead_letter: counts.failed_permanent, blocked_by_dead_letter: blocked[0]?.n ?? 0, oldest_open_at: oldest },
+    reconcile,
     last_error: last ? { reason: last.last_error_reason, event_id: last.event_id, type: last.type, status: last.status, at: last.updated_at } : null,
   }
 }
