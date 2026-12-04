@@ -7,8 +7,8 @@ jest.setTimeout(240 * 1000)
 /**
  * Customer authentication v2 (D15, ADR 0019) over real HTTP and Postgres, in both flag states. Flag off: guests still
  * reach the cart-completion guard's pass-through and the customer email and password routes still answer. Flag on:
- * cart completion refuses a guest (401) on a business with no checkout setting, but lets a guest through on a business
- * that explicitly set guest_checkout=true (owner 2026-12-03), the customer email code, password and registration routes answer 403
+ * cart completion refuses a guest (401) on every business, including one that stored guest_checkout=true
+ * (guest checkout is prohibited, owner 2026-12-04), the customer email code, password and registration routes answer 403
  * `customer_sign_in_method_retired`, the staff password route is untouched, and the providers answer announces v2.
  * Nothing here sends an email or an SMS or calls an external service.
  */
@@ -34,7 +34,7 @@ medusaIntegrationTestRunner({
       const cart = await api.post("/store/carts", { region_id: t.region_id, email: "guest@sedra-it.invalid" }, store)
       expect(cart.status).toBe(200)
       cartId = cart.data.cart.id
-      // A business that explicitly allows guests: under v2 that explicit choice wins.
+      // A business that stored guest_checkout=true before the prohibition (2026-12-04): under v2 the stored value is ignored.
       const g = await provisionTenant(c, { handle: "authv2-guest", name: "Auth V2 Guest", settings: { test_business: true, checkout: { guest_checkout: true } } })
       guestStore.headers["x-publishable-api-key"] = g.publishable_key as string
       const gcart = await api.post("/store/carts", { region_id: g.region_id, email: "guest2@sedra-it.invalid" }, guestStore)
@@ -81,13 +81,13 @@ medusaIntegrationTestRunner({
         expect(r.data.error.details.reason).toBe("sign_in_required")
       })
 
-      it("a business that explicitly set guest_checkout=true lets a guest cart through the sign-in guard (the merchant's choice wins)", async () => {
+      it("a business that STORED guest_checkout=true gets no guests either (owner 2026-12-04: the stored setting is ignored, guest checkout is prohibited)", async () => {
         const r = await api.post(`/store/carts/${guestCartId}/complete`, {}, guestStore)
-        expect(r.data?.code).not.toBe("sign_in_required")
-        expect([401, 403]).not.toContain(r.status)
+        expect(r.status).toBe(401)
+        expect(r.data.code).toBe("sign_in_required")
         const policy = await api.get(`/store/sedra/carts/${guestCartId}/checkout-policy`, guestStore)
         expect(policy.status).toBe(200)
-        expect(policy.data.checkout).toMatchObject({ sign_in_required: false, may_checkout: true, customer_auth_v2: true })
+        expect(policy.data.checkout).toMatchObject({ sign_in_required: true, customer_auth_v2: true })
       })
 
       it("the customer password routes and self-registration are closed (403), the staff route is not matched", async () => {

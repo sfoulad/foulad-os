@@ -65,12 +65,12 @@ test("button CSS: Google light #fff/#747775/#1F1F1F, dark #131314/#8E918F/#E3E3E
   assert.ok(SIGNIN_CSS.includes(SIGNIN_BUTTON_CSS)); assert.match(SIGNIN_BUTTON_CSS, /min-height:48px/); assert.match(SIGNIN_BUTTON_CSS, /inset-inline-start/)
   assert.doesNotMatch(SIGNIN_BUTTON_CSS, /url\(|@import|scaleX|rotate/)
 })
-test("SignInPanel: phone, Google, Apple in order; guest only when given; recovery link; no Sedra account or password entry; nothing offered says so", () => {
+test("SignInPanel: phone, Google, Apple in order; never a guest entry; recovery link; no Sedra account or password entry; nothing offered says so", () => {
   const all = html(SignInPanel({ t: V2_EN, methods: { phone: "/p", google: "/g", apple: "/a" }, recoveryHref: "https://sedra.one/account/earlier", ...TERMS }))
   assert.ok(all.indexOf('href="/p"') < all.indexOf('href="/g"') && all.indexOf('href="/g"') < all.indexOf('href="/a"'))
   assert.doesNotMatch(all, /checkout\/guest|Continue as guest/); assert.match(all, /Had an account with an email and password\? <a href="https:\/\/sedra\.one\/account\/earlier">Recover it<\/a>/)
   assert.doesNotMatch(all, /type="password"|Sedra account/)
   const g = html(SignInPanel({ t: V2_AR, heading: "h2", methods: { google: "/g" }, guestHref: "/checkout/guest", ...TERMS }))
-  assert.match(g, /<h2>/); assert.ok(g.includes("المتابعة كضيف")); assert.ok(g.indexOf('href="/g"') < g.indexOf("/checkout/guest"))
+  assert.match(g, /<h2>/); assert.ok(!g.includes("المتابعة كضيف")); assert.doesNotMatch(g, /checkout\/guest/) // a leftover guestHref is ignored: the prop no longer exists
   assert.ok(html(SignInPanel({ t: V2_EN, methods: {}, ...TERMS })).includes(V2_EN.no_methods))
 })

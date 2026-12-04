@@ -671,7 +671,7 @@ export async function removeSignInMethod(c: C, customerId: string, providerIdent
 /* ---------------------------------------------------------------- hub sign-in codes (redirect flows) */
 
 /** One-time code (2 minutes) that the central account page exchanges for a token after an Apple/Google redirect. */
-export async function issueCompletionCode(c: C, payload: { token: string; customer_id: string; return_to: string | null }) {
+export async function issueCompletionCode(c: C, payload: { token: string; customer_id: string; return_to: string | null; claim_available?: boolean }) {
   const code = `sdr_cs_${crypto.randomBytes(24).toString("base64url")}`
   await put(c, `sedra:cust:complete:${sha(code)}`, payload, 120)
   return code

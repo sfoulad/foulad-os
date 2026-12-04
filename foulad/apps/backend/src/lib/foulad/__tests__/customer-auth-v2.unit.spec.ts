@@ -68,18 +68,17 @@ describe("flag OFF: behaviour is unchanged", () => {
   })
 })
 
-describe("flag ON: sign-in is required by default, guests only by the merchant's explicit choice", () => {
+describe("flag ON: sign-in is ALWAYS required, guest checkout is prohibited (owner 2026-12-04)", () => {
   beforeEach(() => { process.env[FLAG] = "1" })
-  it("a business with no setting, or guest_checkout=false, requires sign-in; the platform default is sign_in_required", () => {
-    for (const s of [{}, SETTINGS.strict]) {
-      const p: any = checkoutPolicy({ settings: s }, M({ phone: true }), ON)
-      expect(p).toMatchObject({ guest_checkout: false, sign_in_required: true, sign_in_available: true, platform_default: "sign_in_required", customer_auth_v2: true })
+  it("every business requires sign-in whatever its stored setting; the source is the platform", () => {
+    for (const st of [{}, SETTINGS.strict, SETTINGS.guest_ok]) {
+      const p: any = checkoutPolicy({ settings: st }, M({ phone: true }), ON)
+      expect(p).toMatchObject({ guest_checkout: false, sign_in_required: true, sign_in_available: true, platform_default: "sign_in_required", source: "platform", business_setting: null, policy: "sign_in_required", guest_checkout_prohibited: true, customer_auth_v2: true })
     }
-    expect(checkoutPolicy({ settings: {} }, M({ phone: true }), ON)).toMatchObject({ source: "platform_default", business_setting: null })
-    expect(checkoutPolicy({ settings: SETTINGS.strict }, M({ phone: true }), ON)).toMatchObject({ source: "business", business_setting: false })
   })
-  it("an explicit guest_checkout=true wins: guests are allowed, and the answer says the business chose it", () => {
-    expect(checkoutPolicy({ settings: SETTINGS.guest_ok }, M({ phone: true }), ON)).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "business", business_setting: true, platform_default: "sign_in_required", customer_auth_v2: true })
+  it("a stored guest_checkout=true is ignored by the server and reported as ignored", () => {
+    expect(checkoutPolicy({ settings: SETTINGS.guest_ok }, M({ phone: true }), ON)).toMatchObject({ guest_checkout: false, sign_in_required: true, source: "platform", stored_guest_setting_ignored: true })
+    expect(checkoutPolicy({ settings: SETTINGS.strict }, M({ phone: true }), ON)).toMatchObject({ stored_guest_setting_ignored: false })
   })
   it("methods: phone, Apple and Google count; email never does", () => {
     for (const m of ["phone", "apple", "google"] as const) expect(checkoutPolicy({ settings: {} }, M({ [m]: true }), ON).sign_in_available).toBe(true)
@@ -101,27 +100,27 @@ describe("flag ON: sign-in is required by default, guests only by the merchant's
       expect(await cartSignInCheck(container({ id: "c1", customer_id: null }), "c1")).toMatchObject({ ok: false, reason: "sign_in_required" })
     }
   })
-  it("v2 + explicit guest_checkout=true: a guest cart completes (route guard and webhook rule)", async () => {
+  it("v2 + stored guest_checkout=true: the guest cart is refused (401), by the route guard and by the webhook rule", async () => {
     tenantsOfCart.mockResolvedValue(["guest_ok"])
     const pol: any = await checkoutPolicyOfCart(container({ id: "c1" }), "c1", M({ phone: true }))
-    expect(pol).toMatchObject({ guest_checkout: true, sign_in_required: false, customer_auth_v2: true, requiring: [] })
-    expect(await mayCompleteCart(container({ id: "c1" }), "c1", pol, null)).toEqual({ ok: true })
-    expect(await cartSignInCheck(container({ id: "c1", customer_id: null }), "c1")).toMatchObject({ ok: true })
+    expect(pol).toMatchObject({ guest_checkout: false, sign_in_required: true, customer_auth_v2: true })
+    expect(pol.requiring.map((r: any) => r.id)).toEqual(["guest_ok"])
+    expect(await mayCompleteCart(container({ id: "c1" }), "c1", pol, null)).toEqual({ ok: false, reason: "sign_in_required" })
+    expect(await cartSignInCheck(container({ id: "c1", customer_id: null }), "c1")).toMatchObject({ ok: false, reason: "sign_in_required" })
   })
-  it("v2 + guest-allowing business but no method live: guests still complete (nothing requires sign-in)", async () => {
+  it("v2 + stored guest_checkout=true but no method live: refused with sign_in_unavailable, never opened to guests", async () => {
     providers.mockReturnValue(M({ email: true }))
     tenantsOfCart.mockResolvedValue(["guest_ok"])
-    expect(await cartSignInCheck(container({ id: "c1", customer_id: null }), "c1")).toMatchObject({ ok: true })
+    expect(await cartSignInCheck(container({ id: "c1", customer_id: null }), "c1")).toMatchObject({ ok: false, reason: "sign_in_unavailable" })
   })
-  it("v2 + marketplace cart: one guest-allowing business and one default business requires sign-in (strictest wins)", async () => {
+  it("v2 + marketplace cart: every business requires sign-in, a stored guest setting changes nothing", async () => {
     tenantsOfCart.mockResolvedValue(["guest_ok", "shop"])
     const pol: any = await checkoutPolicyOfCart(container({ id: "c1" }), "c1", M({ phone: true }))
     expect(pol).toMatchObject({ sign_in_required: true, guest_checkout: false })
-    expect(pol.requiring.map((r: any) => r.id)).toEqual(["shop"])
+    expect(pol.requiring.map((r: any) => r.id)).toEqual(["guest_ok", "shop"])
     expect(await mayCompleteCart(container({ id: "c1" }), "c1", pol, null)).toEqual({ ok: false, reason: "sign_in_required" })
-    expect(await cartSignInCheck(container({ id: "c1", customer_id: null }), "c1")).toMatchObject({ ok: false, reason: "sign_in_required" })
     tenantsOfCart.mockResolvedValue(["guest_ok", "guest_ok"])
-    expect(await cartSignInCheck(container({ id: "c1", customer_id: null }), "c1")).toMatchObject({ ok: true })
+    expect(await cartSignInCheck(container({ id: "c1", customer_id: null }), "c1")).toMatchObject({ ok: false, reason: "sign_in_required" })
   })
   it("no method live: completion is refused with sign_in_unavailable (no guest fallback)", async () => {
     providers.mockReturnValue(M({ email: true }))
@@ -157,19 +156,17 @@ describe("flag ON: sign-in is required by default, guests only by the merchant's
     expect(n).toMatchObject({ sign_in_required: true, may_checkout: false, refusal_reason: "sign_in_required", password_registration: false, registration_note: null, customer_auth_v2: true })
     expect(n.sign_in_methods.email).toBe(false)
   })
-  it("a merchant can turn guest checkout on under v2 and the stored choice wins; false and null follow the platform default", async () => {
+  it("nobody can turn guest checkout on under v2: true is refused (guest_checkout_prohibited); false and null are accepted and change nothing the server honours", async () => {
     let settings: any = SETTINGS.strict
     const tenants = { retrieveTenant: async () => ({ id: "t1", settings }) }
     const c = { resolve: () => tenants }
     // The settings write needs a database; the policy logic is what is under test, so it is stubbed to the merged settings.
     writeKeys.mockReset()
     writeKeys.mockImplementation(async (_c: any, _id: any, keys: any) => (settings = { ...settings, ...keys }))
-    {
-      expect(await setGuestCheckout(c, "t1", true, M({ phone: true }))).toMatchObject({ guest_checkout: true, sign_in_required: false, source: "business", platform_default: "sign_in_required", customer_auth_v2: true })
-      expect(writeKeys).toHaveBeenCalledWith(c, "t1", { checkout: { guest_checkout: true } })
-      expect(await setGuestCheckout(c, "t1", null, M({ phone: true }))).toMatchObject({ guest_checkout: false, sign_in_required: true, source: "platform_default" })
-      expect(await setGuestCheckout(c, "t1", false, M({ phone: true }))).toMatchObject({ guest_checkout: false, sign_in_required: true, source: "business" })
-    }
+    await expect(setGuestCheckout(c, "t1", true, M({ phone: true }))).rejects.toMatchObject({ details: { reason: "guest_checkout_prohibited" } })
+    expect(writeKeys).not.toHaveBeenCalled()
+    expect(await setGuestCheckout(c, "t1", null, M({ phone: true }))).toMatchObject({ guest_checkout: false, sign_in_required: true, source: "platform" })
+    expect(await setGuestCheckout(c, "t1", false, M({ phone: true }))).toMatchObject({ guest_checkout: false, sign_in_required: true, source: "platform" })
   })
   it("retired customer email and password routes are refused", async () => {
     expect(() => assertCustomerEmailSignInOpen()).toThrow(/not available for customers/)

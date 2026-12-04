@@ -191,11 +191,11 @@ describe("customer authentication v2 (D15, ADR 0019)", () => {
       expect(await run(checkoutSignInGuard, req({ id: "cart_1" }))).toMatchObject({ next: false, status: 401, body: { code: "sign_in_required" } })
     }
   })
-  it("completion and payment sessions: a business that explicitly allows guests lets an anonymous request through (the merchant's choice wins under v2)", async () => {
+  it("completion and payment sessions: a stored guest_checkout=true is ignored, the anonymous request is refused with 401 (owner 2026-12-04)", async () => {
     tenantsOfCart.mockResolvedValue(["guest_ok"])
-    expect((await run(checkoutSignInGuard, req({ id: "cart_1" }))).next).toBe(true)
+    expect(await run(checkoutSignInGuard, req({ id: "cart_1" }))).toMatchObject({ next: false, status: 401, body: { code: "sign_in_required" } })
     cartOfPaymentCollection.mockResolvedValue("cart_1")
-    expect((await run(checkoutSignInSessionGuard, { scope: scope({ id: "cart_1", customer_id: null }), params: { id: "pay_col_1" } })).next).toBe(true)
+    expect(await run(checkoutSignInSessionGuard, { scope: scope({ id: "cart_1", customer_id: null }), params: { id: "pay_col_1" } })).toMatchObject({ next: false, status: 401 })
   })
   it("completion: a marketplace cart with one guest-allowing business and one default business still needs sign-in", async () => {
     tenantsOfCart.mockResolvedValue(["guest_ok", "shop"])

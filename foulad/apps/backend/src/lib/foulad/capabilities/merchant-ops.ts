@@ -17,7 +17,7 @@ import { findOrderIds } from "../order-queries"
 import { periodRange } from "./intelligence"
 import { decimalsOf } from "../offline-payments"
 import { mediaUsage } from "../media-library"
-import { checkoutPolicy, setGuestCheckout } from "../checkout-policy"
+import { checkoutPolicy, guestCheckoutProhibited, setGuestCheckout } from "../checkout-policy"
 import { vatRegistrationOf } from "../vat"
 import { setOrderMetadataKey } from "../order-metadata"
 import { ProfilePatch, assertMayChange, columnsFor, profileView, touched, touchesLegal, touchesPublic, updateProfile } from "../business-profile"
@@ -333,7 +333,7 @@ defineCapability({
 defineCapability({
   name: "checkout.settings.get",
   title: "Checkout settings",
-  description: "Whether customers must sign in to complete checkout or may check out as guests (guest checkout is the default; with customer authentication v2 on, the platform default is sign-in required and a business that sets guest_checkout=true allows guests), where the setting comes from (the business or the platform default), and which customer sign-in methods are live. A required sign-in also needs a verified contact (email code, Google, Apple or a production phone code); an account with only a password does not count. When sign-in is required but no eligible method is available to shoppers, new or unverified shoppers can't check out (checkout_blocked_reason sign_in_unavailable) and the persistent warning (warning, warning_user_message) says so. Browsing and carts never need an account. vat {registered, number} is the business's VAT registration: VAT is added at checkout only when registered is true (the default is not registered; the owner records it in the Sedra app).",
+  description: "How customers check out at this business. Guest checkout is prohibited on all of Sedra (owner decision 2026-12-04): every online order needs a signed-in customer with a verified contact, enforced by the server on payment, cart completion and online bookings, and no business or assistant can change that. guest_checkout is always false once customer authentication v2 is on, policy reports sign_in_required, and source is platform; a stored guest_checkout=true from before is ignored (stored_guest_setting_ignored). Until v2 is switched on (policy guest_allowed_until_v2) the previous stored choice still applies. Also reports which customer sign-in methods are live (mobile number, Apple, Google; email code and password are retired for customers under v2). A required sign-in needs a verified contact; when no eligible method is available to shoppers, checkout is closed (checkout_blocked_reason sign_in_unavailable) and the persistent warning (warning, warning_user_message) says so. Browsing and carts never need an account. Assisted and offline sales are recorded by staff with orders.create (customer identified by phone or email, no online login). vat {registered, number} is the business's VAT registration: VAT is added at checkout only when registered is true (the default is not registered; the owner records it in the Sedra app).",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true,
   input: z.object({}).strict(),
   handler: async (ctx) => {
@@ -344,10 +344,19 @@ defineCapability({
 
 defineCapability({
   name: "checkout.settings.set",
-  title: "Change guest checkout",
-  description: "Allows or stops guest checkout. guest_checkout=false means customers sign in before placing an order; Sedra enforces it on every order, not only on the website, and never lets guests through instead. Shoppers then need a verified contact (email code, Google, Apple or a production phone code); an account with only a password does not count. Requiring sign-in is refused (no_eligible_sign_in_method) while no eligible method (email code, Google or Apple; phone once the web storefront offers it) is available to shoppers; allowing guests always works. null returns to the platform default (guest checkout allowed; sign-in required when customer authentication v2 is on, where guest_checkout=true is still accepted and wins). Managers and owners; an assistant's change waits for approval in the Sedra app.",
+  title: "Checkout sign-in setting (guest checkout is prohibited)",
+  description: "Guest checkout is prohibited on all of Sedra (owner decision 2026-12-04), so this can no longer allow it: guest_checkout=true is refused with reason guest_checkout_prohibited (for people, assistants and API clients alike). guest_checkout=false (customers sign in before ordering; the only possible policy, accepted for compatibility) and null (clears an old stored value) are accepted; omitting guest_checkout changes nothing and returns the current policy. Sedra enforces sign-in on every online order, not only on the website. With customer authentication v2 on the stored value is ignored by the server either way. Until v2 is switched on, requiring sign-in is refused (no_eligible_sign_in_method) while no eligible method is available to shoppers. Managers and owners; an assistant's change waits for approval in the Sedra app.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, humanApproval: true,
-  input: z.object({ guest_checkout: z.boolean().nullable() }).strict(),
-  preview: async (ctx, i) => ({ current: checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)), will_set_guest_checkout: i.guest_checkout }),
-  handler: async (ctx, i) => setGuestCheckout(ctx.container, ctx.tenantId!, i.guest_checkout),
+  // guest_checkout is optional (additive): a client that omits it gets the current policy back. true is always refused (guest_checkout_prohibited).
+  input: z.object({ guest_checkout: z.boolean().nullable().optional() }).strict(),
+  preview: async (ctx, i) => {
+    // Refused at proposal time too, so an assistant cannot even queue an approval for it.
+    if (i.guest_checkout === true) throw guestCheckoutProhibited()
+    return { current: checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)), will_set_guest_checkout: i.guest_checkout ?? null }
+  },
+  handler: async (ctx, i) => {
+    if (i.guest_checkout === true) throw guestCheckoutProhibited()
+    if (i.guest_checkout === undefined) return checkoutPolicy(await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!))
+    return setGuestCheckout(ctx.container, ctx.tenantId!, i.guest_checkout)
+  },
 })
