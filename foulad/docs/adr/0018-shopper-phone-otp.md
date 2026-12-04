@@ -277,3 +277,13 @@ for App Check enforcement on Authentication), one Core round trip per SMS. Decis
 - Storefront `test/phone-signin.test.mjs`: the nonce CSP on the phone page only; `script-src 'none'` everywhere
   else.
 - `shopper-auth-readiness.unit.spec.ts` (#78): availability rules.
+
+## Exception 2026-12-04: App Check for fictional test numbers in a QA context (also under `SEDRA_CUSTOMER_AUTH_V2=1`)
+
+Point 6 (App Check on start and verify) has one exception: a request WITHOUT a token is accepted when ALL hold: shopper purpose; the number
+matches `FICTIONAL_TEST_NUMBER` exactly AND is listed in `FIREBASE_TEST_PHONE_NUMBERS` (no SMS is ever sent to it); mode `qa` or `1`
+(production runs `1`); and a QA request context (the publishable key of a business flagged `settings.test_business`, or a valid, signed,
+unexpired QA link, set only by the server). A real number is never exempt. A token that is sent is always verified and an invalid one fails.
+Rate limits apply on the exempt path. The identity is confined to test businesses (ADR 0019 point 7). Visible as `qa_exemption` in the admin
+phone status and one log line per use under `1`. **Removal condition:** when automated QA clients can obtain App Check tokens, or QA stops
+using phone sign-in.
