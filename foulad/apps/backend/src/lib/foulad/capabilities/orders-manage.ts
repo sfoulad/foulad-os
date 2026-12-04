@@ -35,7 +35,7 @@ async function websiteChannel(c: any, tenantId: string) {
 defineCapability({
   name: "orders.create",
   title: "Record an assisted or offline order",
-  description: "Records an order that business staff take in person or by phone, WhatsApp or at a point of sale. This is the offline path: guest checkout is prohibited online (owner decision 2026-12-04), but the customer does not have to sign in with Google, Apple or a mobile code here. Identify the customer with customer_id (an existing customer of the business) or with contact (phone and/or email for the receipt; at least one is required, otherwise staff_identification_required). When the contact matches a verified contact of a Sedra customer the order is linked to that customer (identity customer); otherwise it is recorded with the unverified contact and flagged identity staff_recorded (never merged into an account on an unproven email or number). contact needs a signed-in staff member (app session, operator role or higher): API credentials, AI connections and devices can only use customer_id (staff_only otherwise), so an online client cannot record an order without identity. guest is the deprecated name of contact. The order is created pending and NOT PAID, with stock reserved. Payment is never recorded by this operation. Supports dry_run.",
+  description: "Records an order that business staff take in person or by phone, WhatsApp or at a point of sale. This is the offline path: guest checkout is prohibited online (owner decision 2026-12-04), but the customer does not have to sign in with Google, Apple or a mobile code here. Identify the customer with customer_id (an existing customer of the business) or with contact (phone and/or email for the receipt; at least one is required, otherwise staff_identification_required). When the contact matches a verified contact of a customer this business already has, the order is linked to that customer (identity customer); in every other case, including a Sedra customer of another business, it is recorded with the unverified contact and flagged identity staff_recorded, with an identical response (never merged into an account on an unproven email or number, and no business-customer link is created). contact needs a signed-in staff member (app session, operator role or higher): API credentials, AI connections and devices can only use customer_id (staff_only otherwise), so an online client cannot record an order without identity. guest is the deprecated name of contact. The order is created pending and NOT PAID, with stock reserved. Payment is never recorded by this operation. Supports dry_run.",
   action: "write",
   scope: "orders:write",
   minRole: "operator",
@@ -55,7 +55,7 @@ defineCapability({
       const c = i.contact ?? i.guest
       if (!c?.phone && !c?.email) await identifyStaffContact(ctx.container, ctx.tenantId!, c) // throws staff_identification_required
     }
-    return { items: i.items.length, customer: i.customer_id ?? "identified by the contact entered (linked only when it matches a verified customer)", payment: "not paid (record payment separately when it is confirmed)" }
+    return { items: i.items.length, customer: i.customer_id ?? "identified by the contact entered (linked only when it matches a verified contact of an existing customer of this business)", payment: "not paid (record payment separately when it is confirmed)" }
   },
   handler: async (ctx, i) => {
     if (ctx.vendorId) throw new FouladError("forbidden", "Marketplace vendor seats cannot create orders")

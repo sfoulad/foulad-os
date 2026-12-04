@@ -4,16 +4,20 @@ import { asciiEmail } from "./identity-policy"
 import { methodPhoneVerified, normEmail, provenHolderOf } from "./customer-auth"
 import { parseShopperPhone } from "./shopper-phone/countries"
 import { merchantCountryOf } from "./shopper-phone/merchant-country"
+import { TenantScope } from "./scope"
 
 /**
  * Offline and assisted sales (ADR 0019 point 6, owner decision 2026-12-04). Guest checkout is prohibited for ONLINE transactions;
  * a sale rung up by business staff (phone order, walk-in, WhatsApp, POS) is the OFFLINE path and does not make the customer sign in
  * with Google, Apple or a mobile code. Instead the staff member identifies the customer:
  * - the staff member enters a phone number and/or an email (the receipt contact), or picks an existing customer of the business;
- * - when that contact matches a VERIFIED contact of a central Sedra customer (a proven email or a production-verified phone, the same
- *   proofs checkout uses), the order is linked to that customer: identity "customer";
- * - otherwise the order is recorded with the unverified contact, flagged identity "staff_recorded". It is never merged into an account
- *   by an unproven email or number, and it never counts as a verified contact.
+ * - when that contact matches a VERIFIED contact (a proven email or a production-verified phone, the same proofs checkout uses) of a
+ *   customer who is ALREADY a customer of THIS business (TenantScope.hasCustomer), the order is linked to that customer: identity "customer";
+ * - in every other case, including a verified Sedra customer of another business, the order is recorded with the unverified contact,
+ *   flagged identity "staff_recorded", and the result is IDENTICAL to the no-match case. This closes the enumeration oracle: one manual
+ *   order can never turn a known number or address into a customer record, name or email, nor create a business-customer link
+ *   (the order carries no customer_id, so order-placed-tenant and the relationship backfill have nothing to link). The customer joins this
+ *   business later only through their own proof (the claim, or their own sign-in). It is never merged by an unproven contact.
  * Who may do this is decided by the caller (orders.create): authenticated business staff with the operator role or higher, never a
  * storefront, shopper session, API credential or device (requireStaffActor).
  */
@@ -68,7 +72,9 @@ export async function identifyStaffContact(c: any, tenantId: string, contact: St
   const byEmail = email && asciiEmail(email) ? await provenHolderOf(c, email, "") : null
   const byPhone = e164 ? await verifiedPhoneHolder(c, e164) : null
   // Both contacts must agree when both match: two different customers is ambiguous, so nothing is linked.
-  const customerId = byEmail && byPhone ? (byEmail === byPhone ? byEmail : null) : byEmail ?? byPhone
+  const matched = byEmail && byPhone ? (byEmail === byPhone ? byEmail : null) : byEmail ?? byPhone
+  // Privacy (Guardian B1): only a customer this business already has may be linked; any other match is treated exactly as no match.
+  const customerId = matched && (await TenantScope.hasCustomer(c, tenantId, matched)) ? matched : null
   const name = String(contact?.name ?? "").trim() || null
   if (!customerId) return { identity: "staff_recorded", customer_id: null, matched_by: null, email, phone, name }
   return { identity: "customer", customer_id: customerId, matched_by: byEmail ? "email" : "phone", email, phone, name }

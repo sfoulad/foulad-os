@@ -189,18 +189,24 @@ checkout either: the staff member identifies the customer.
 
 1. **Identification.** `orders.create` takes `customer_id` (an existing customer of the business) or `contact` (`name`, `email`,
    `phone`; the old `guest` field is a deprecated alias, sending both is invalid). With a contact, a phone or an email is
-   required (`staff_identification_required`). `identifyStaffContact` links the order to a central customer ONLY when the contact
-   is a VERIFIED contact of that customer (a proven email, or a production-verified phone, the same proofs checkout uses). Two
-   different matches, or none, link nothing: the order is recorded with the entered contact and flagged
-   `identity: "staff_recorded"` (order metadata `identity`, `identity_verified`, `identity_matched_by`, `staff_contact`). An entered
-   contact is never treated as verified and never merges accounts.
+   required (`staff_identification_required`). `identifyStaffContact` links the order to a central customer ONLY when (a) the
+   contact is a VERIFIED contact of that customer (a proven email, or a production-verified phone, the same proofs checkout uses)
+   AND (b) that customer is ALREADY a customer of THIS business (`TenantScope.hasCustomer`). In every other case (no match, two
+   different matches, or a verified Sedra customer of another business) the order is recorded with the entered contact and
+   flagged `identity: "staff_recorded"` (order metadata `identity`, `identity_verified`, `identity_matched_by`, `staff_contact`),
+   and the response is IDENTICAL to the no-match case (no `identity` or `customer_linked` difference). An entered contact is
+   never treated as verified and never merges accounts. The order then carries no `customer_id`, so `order-placed-tenant` and the
+   relationship backfill (`reconcileCustomers`) create no business-customer link. The customer joins this business later only
+   through their own proof (the claim flow, or their own sign-in). Guardian review of #216 (B1, 2026-12-04): without (b), one manual
+   order would have turned a known number or address into a name, email and phone for any Sedra customer via `customers.get` and `customers.list`.
 2. **Who.** Only an authenticated person with the operator role or higher (`requireStaffActor`: `actor.type === "user"`, plus the
    capability's own role gate). A storefront or shopper session, an API credential, an AI connection and a device cannot use the
    `contact` path (`staff_only`, 403); they may only pass an existing `customer_id` of the business. Open for owner
-   confirmation: whether API credentials with a service role should also be allowed the contact path.
-3. **Residual risk.** A verified-contact link can be probed by staff to learn whether a number or address belongs to a Sedra
-   customer, and it attaches the order to that customer's account. Staff access is already a trusted, audited role; the order
-   metadata records how the link was made.
+   confirmation: whether API credentials with a service role should also be allowed the contact path. Note (N1): `bookings.hold`
+   and `bookings.confirm` stay open to `api_client` actors with guest details, while the `orders.create` contact path is human staff
+   only; aligning them is a pending owner decision.
+3. **Residual risk.** None from linking: because only an existing customer of the business can be linked, the contact path is not an
+   enumeration oracle. Staff can still see the customers their business already has, as before.
 4. **Sign-in dead end (v2).** A shopper whose Google or Apple sign-in carries an email that is not authoritative for the
    provider, over an existing account at that email, no longer meets `link_required` under v2. Core creates a NEW central
    identity with a placeholder email (ADR 0017), marks `email_conflict` and `claim_available`, and the hub sends the person to

@@ -4,7 +4,8 @@
  * - checkout.settings.get reports guest_checkout=false and policy "sign_in_required" under v2.
  * - Offline and assisted sales: staff identification (ADR 0019 point 6) is for authenticated human staff only.
  */
-jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
+const mockHas = jest.fn()
+jest.mock("../scope", () => ({ TenantScope: { hasCustomer: (...a: any[]) => mockHas(...a) }, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
 const mockProven = jest.fn()
 jest.mock("../customer-auth", () => ({ ...jest.requireActual("../customer-auth"), provenHolderOf: (...a: any[]) => mockProven(...a) }))
 jest.mock("../shopper-phone/merchant-country", () => ({ merchantCountryOf: async () => "BH" }))
@@ -16,7 +17,7 @@ import { identifyStaffContact, requireStaffActor } from "../staff-identification
 const FLAG = "SEDRA_CUSTOMER_AUTH_V2"
 const saved = process.env[FLAG]
 afterAll(() => { if (saved === undefined) delete process.env[FLAG]; else process.env[FLAG] = saved })
-beforeEach(() => { delete process.env[FLAG]; mockProven.mockReset(); mockProven.mockResolvedValue(null) })
+beforeEach(() => { delete process.env[FLAG]; mockProven.mockReset(); mockProven.mockResolvedValue(null); mockHas.mockReset(); mockHas.mockResolvedValue(true) })
 
 const cap = (name: string) => listCapabilities().find((c) => c.name === name)!
 
@@ -105,6 +106,25 @@ describe("staff identification (offline and assisted sales)", () => {
     mockProven.mockResolvedValue("cus_1")
     const row = { provider: "sedra_phone", customer_id: "cus_2", user_metadata: { phone_e164: "+97333123456", phone_verified_at: "2026-12-01T00:00:00Z", phone_production: true } }
     expect(await identifyStaffContact(pg([row]), "t1", { email: "sara@gmail.com", phone: "33123456" })).toMatchObject({ identity: "staff_recorded", customer_id: null })
+  })
+  it("Guardian B1: a verified customer of ANOTHER business is not linked, and the result is indistinguishable from no match", async () => {
+    const row = { provider: "sedra_phone", customer_id: "cus_other", user_metadata: { phone_e164: "+97333123456", phone_verified_at: "2026-12-01T00:00:00Z", phone_production: true } }
+    const contact = { name: "Sam K", email: "sara@gmail.com", phone: "33123456" }
+    // No match at all.
+    const none = await identifyStaffContact(pg([]), "t1", contact)
+    // A verified match (by email and by phone) of a customer this business does NOT have.
+    mockProven.mockResolvedValue("cus_other"); mockHas.mockResolvedValue(false)
+    const other = await identifyStaffContact(pg([row]), "t1", contact)
+    expect(other).toEqual(none)
+    expect(other).toMatchObject({ identity: "staff_recorded", customer_id: null, matched_by: null })
+    expect(mockHas).toHaveBeenCalledWith(expect.anything(), "t1", "cus_other")
+    const phoneOnly = await identifyStaffContact(pg([row]), "t1", { name: "Sam K", phone: "33123456" })
+    expect(phoneOnly).toEqual(await identifyStaffContact(pg([]), "t1", { name: "Sam K", phone: "33123456" }))
+  })
+  it("Guardian B1: a verified customer of THIS business is linked", async () => {
+    mockProven.mockResolvedValue("cus_mine"); mockHas.mockResolvedValue(true)
+    expect(await identifyStaffContact(pg([]), "t1", { email: "sara@gmail.com" })).toMatchObject({ identity: "customer", customer_id: "cus_mine", matched_by: "email" })
+    expect(mockHas).toHaveBeenCalledWith(expect.anything(), "t1", "cus_mine")
   })
   it("a phone that does not parse is kept as typed and never matches", async () => {
     expect(await identifyStaffContact(pg([]), "t1", { phone: "call me" })).toMatchObject({ identity: "staff_recorded", phone: "call me" })
