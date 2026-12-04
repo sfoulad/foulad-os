@@ -19,6 +19,10 @@ export type Ctx = {
   /** The store's active categories (Core's /store/sedra/categories), for the automatic header menu and the footer's Shop group. */
   navCategories?: any[]
  tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; business?: any; render?: RenderModel; campaignPreview?: boolean
+  /** Product cards carry a quick Add-to-cart button (Sedra theme on a store that can take orders). */
+  quickAdd?: boolean
+  /** The page was reached right after a quick add (?added=1): a short confirmation shows. */
+  added?: boolean
   /** Google Fonts rules inlined by the Worker (font-css.ts); absent means the page links the stylesheet as before. */
   fontFaces?: { css: string; preload: string[] }
   /** Images the page's first screen needs, preloaded in the head (the overlay hero, the first product photo). */
@@ -393,6 +397,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
             </div>
           </div>
         </footer>
+        {ctx.added ? <div class="added-toast" role="status"><span>{ctx.t.added_to_cart}</span><a href="/cart">{ctx.t.view_cart}</a></div> : null}
         {!ctx.hideTabs ? (
           <nav class="tabbar" aria-label={ctx.t.tab_nav}>
             {[["/", I.home, ctx.t.home], ["/products", I.grid, ctx.t.browse], ["/cart", I.bag, ctx.t.cart], [ctx.loggedIn ? "/account" : "/account/login", I.user, ctx.t.account]].map(([href, icon, label]: any) => {
@@ -465,7 +470,7 @@ export const ProductCard: FC<{ p: any; ctx: Ctx; lead?: 1 | 2; rail?: boolean }>
   const title = loc(ctx.locale, p.title, p.metadata?.title_ar)
   const stock = productStock(p)
   const sold = stock <= 0
-  return (
+  const card = (
     <a class={`card${sold ? " sold" : ""}`} href={`/products/${p.handle}`}>
       <div class="img">{p.thumbnail ? <Pic src={p.thumbnail} alt={title} sizes={productCardSizes(ctx, rail)} eager={lead === 1} above={lead === 2} /> : null}{sold ? <span class="sold-badge">{ctx.t.sold_out}</span> : null}</div>
       <div class="body">
@@ -474,6 +479,29 @@ export const ProductCard: FC<{ p: any; ctx: Ctx; lead?: 1 | 2; rail?: boolean }>
         {!sold && stock <= 5 ? <div class="small muted">{fmt(ctx.t.only_left, Number(stock), ctx.locale)}</div> : null}
       </div>
     </a>
+  )
+  if (!ctx.quickAdd || sold) return card
+  return <div class="card-qa" id={`p-${p.handle}`}>{card}<QuickAdd p={p} ctx={ctx} title={title} /></div>
+}
+
+const BAG_PLUS = <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8Z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /><path d="M12 11.5v5M9.5 14h5" /></svg>
+
+/**
+ * The quick Add-to-cart button on a product card (no script): a one-option product posts to /cart/add and comes back
+ * to this card with a confirmation; a product with options opens its page to choose one.
+ */
+const QuickAdd: FC<{ p: any; ctx: Ctx; title: string }> = ({ p, ctx, title }) => {
+  const options = (p.variants ?? []).filter((v: any) => variantStock(v) > 0)
+  if ((p.variants ?? []).length !== 1 || !options.length) {
+    return <div class="qa"><a class="qa-btn" href={`/products/${p.handle}`} aria-label={`${ctx.t.choose_option}: ${title}`}>{BAG_PLUS}<span class="qa-lbl">{ctx.t.add_to_cart}</span></a></div>
+  }
+  return (
+    <form class="qa" method="post" action="/cart/add">
+      <input type="hidden" name="variant_id" value={options[0].id} />
+      <input type="hidden" name="quantity" value="1" />
+      <input type="hidden" name="back" value={`${ctx.path.split("#")[0]}#p-${p.handle}`} />
+      <button class="qa-btn" type="submit" aria-label={`${ctx.t.add_to_cart}: ${title}`}>{BAG_PLUS}<span class="qa-lbl">{ctx.t.add_to_cart}</span></button>
+    </form>
   )
 }
 
