@@ -37,7 +37,28 @@ function fakeService(seed: Row[] = []) {
     }),
   }
 }
-const containerOf = (svc: any, warn = jest.fn()) => ({ resolve: (k: string) => (k === WEBSITE_MODULE ? svc : k === "logger" ? { warn } : (() => { throw new Error(`unexpected resolve ${k}`) })()) })
+/** Stand-in for the compare-and-set UPDATE of casDomain: applies the SET list only when id, tenant, token and status still match. */
+function fakePg(svc: any) {
+  return {
+    raw: jest.fn(async (sql: string, b: any[]) => {
+      const [, setPart] = sql.match(/SET (.*) WHERE/)!
+      const cols = [...setPart.matchAll(/(\w+) = /g)].map((m) => m[1])
+      const vals = b.slice(0, cols.length)
+      const [id, tenant, token, ...from] = b.slice(cols.length)
+      const r = svc.rows.find((x: Row) => x.id === id && x.tenant_id === tenant && (x.verification_token ?? null) === (token ?? null) && from.includes(x.status))
+      if (!r) return { rows: [] }
+      cols.forEach((k, i) => {
+        if (k === "verified_at") { if (!r.verified_at) r.verified_at = vals[i]; return }
+        r[k] = k === "dns_status" && typeof vals[i] === "string" ? JSON.parse(vals[i]) : vals[i]
+      })
+      return { rows: [{ id }] }
+    }),
+  }
+}
+const containerOf = (svc: any, warn = jest.fn()) => {
+  const pg = fakePg(svc)
+  return { resolve: (k: string) => (k === WEBSITE_MODULE ? svc : k === "logger" ? { warn } : k === "__pg_connection__" ? pg : (() => { throw new Error(`unexpected resolve ${k}`) })()) }
+}
 
 /** Cloudflare for SaaS and DoH stub. `hostnames` is Cloudflare's own table of custom hostnames. */
 function fakeNetwork(opts: { txt?: Record<string, string[]>; ns?: Record<string, string[]>; cfTotal?: number } = {}) {
@@ -317,6 +338,43 @@ describe("one business per hostname", () => {
     expect(net.hostnames).toHaveLength(0); expect(net.routes).toHaveLength(0)
     expect(svc.rows[0]).toMatchObject({ status: "removed", provider_ref: null, is_primary: false })
     await expect(addDomain(c, "ten_b", "www.shop.com")).resolves.toMatchObject({ tenant_id: "ten_b" })
+  })
+  it("ownership proof never lands on a claim another business took over while the job was checking DNS", async () => {
+    const svc = fakeService([{ tenant_id: "ten_a", hostname: "www.shop.com", kind: "custom", status: "pending_verification", verification_token: "tok_a" }])
+    net = fakeNetwork({ txt: verifiedTxt("www.shop.com", "tok_a") })
+    const c = containerOf(svc)
+    // Business B takes the unproven claim over between the job's DNS lookup and its write.
+    const orig = globalThis.fetch
+    globalThis.fetch = (async (input: any, init: any) => {
+      const res = await orig(input, init)
+      if (String(typeof input === "string" ? input : input.url).includes("_sedra-verify")) Object.assign(svc.rows[0], { tenant_id: "ten_b", verification_token: "tok_b" })
+      return res
+    }) as any
+    await syncCustomDomains(c)
+    expect(svc.rows[0]).toMatchObject({ tenant_id: "ten_b", status: "pending_verification", verification_token: "tok_b", verified_at: null })
+    expect(net.hostnames).toHaveLength(0); expect(net.routes).toHaveLength(0)
+  })
+  it("a takeover loses to a claim that was verified after it was read", async () => {
+    const svc = fakeService([{ tenant_id: "ten_a", hostname: "www.shop.com", kind: "custom", status: "pending_verification", verification_token: "tok_a" }]); net = fakeNetwork()
+    const real = svc.listDomains.getMockImplementation()!
+    svc.listDomains.mockImplementationOnce(async (f: Row, o: Row) => { const out = await real(f, o); svc.rows[0].status = "verified"; return out })
+    await expect(addDomain(containerOf(svc), "ten_b", "www.shop.com")).rejects.toMatchObject({ details: { reason: "hostname_claimed" } })
+    expect(svc.rows[0]).toMatchObject({ tenant_id: "ten_a", status: "verified", verification_token: "tok_a" })
+  })
+  it("removing a domain deletes only the sites Worker route, and legacy sedra.one rows never touch Cloudflare", async () => {
+    const svc = fakeService([
+      { tenant_id: "ten_a", hostname: "www.shop.com", kind: "custom", status: "active", provider_ref: "ch_1", verification_token: "t" },
+      { tenant_id: "ten_a", hostname: "x.sedra.one", kind: "sedra_subdomain", status: "active", provider_ref: "dns:x.sedra.one", verification_token: "t" },
+    ]); net = fakeNetwork()
+    net.hostnames.push({ id: "ch_1", hostname: "www.shop.com", status: "active", ssl: { status: "active" } })
+    net.routes.push({ id: "rt_platform", pattern: "www.shop.com/*", script: "sedra-platform" }, { id: "rt_sites", pattern: "www.shop.com/*", script: "sedra-sites" }, { id: "rt_x", pattern: "x.sedra.one/*", script: "sedra-storefront" })
+    const c = containerOf(svc)
+    await removeDomain(c, "ten_a", "dom_1")
+    expect(net.routes.map((r) => r.id)).toEqual(["rt_platform", "rt_x"])
+    net.calls.length = 0
+    await removeDomain(c, "ten_a", "dom_2")
+    expect(net.calls).toEqual([]); expect(net.routes.map((r) => r.id)).toEqual(["rt_platform", "rt_x"])
+    expect(svc.rows[1].status).toBe("removed")
   })
   it("another business cannot check or remove a domain it does not own", async () => {
     const svc = fakeService([{ tenant_id: "ten_a", hostname: "www.shop.com", kind: "custom", status: "active", provider_ref: "ch_1", verification_token: "t" }]); net = fakeNetwork()

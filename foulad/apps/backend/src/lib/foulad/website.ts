@@ -491,6 +491,32 @@ export async function customHostnameCapacity(c: C) {
 const EDGE_TEMPORARY: DomainError = { code: "edge_unavailable", en: "Sedra could not reach Cloudflare just now. It will retry automatically.", ar: "تعذر على سيدرا الوصول إلى Cloudflare الآن وستعيد المحاولة تلقائيًا." }
 const CAPACITY_ERROR: DomainError = { code: "platform_capacity", en: "Sedra is at its included limit of custom domains right now. Connecting more needs the owner's approval; your request is kept and the team can see it.", ar: "وصلت سيدرا إلى الحد المشمول من النطاقات المخصصة حاليًا. تتطلب زيادته موافقة المالك، وطلبك محفوظ ويراه الفريق." }
 
+const CAS_COLUMNS = new Set(["status", "tenant_id", "kind", "verification_token", "is_primary", "verified_at", "ssl_status", "provider_ref", "dns_status", "last_checked_at"])
+/** Marker for casDomain: set verified_at only when it is still empty. */
+export const FIRST_VERIFIED = Symbol("first_verified")
+/**
+ * Compare-and-set write of a domain row: it only applies while the row still belongs to the same business, carries the
+ * same ownership token and is in one of the expected statuses. Returns the updated row, or null when another write
+ * (a takeover of a pending claim, a removal, a parallel check) got there first; callers then abort.
+ */
+export async function casDomain(c: C, d: { id: string; tenant_id: string; verification_token: string | null }, from: string[], set: Record<string, unknown>) {
+  const cols: string[] = [], vals: unknown[] = []
+  for (const [k, v] of Object.entries(set)) {
+    if (!CAS_COLUMNS.has(k)) throw new Error(`casDomain: column ${k} not allowed`)
+    if (k === "verified_at" && v === FIRST_VERIFIED) { cols.push("verified_at = COALESCE(verified_at, ?)"); vals.push(new Date()) }
+    else if (k === "dns_status") { cols.push("dns_status = ?::jsonb"); vals.push(v == null ? null : JSON.stringify(v)) }
+    else { cols.push(`${k} = ?`); vals.push(v) }
+  }
+  cols.push("updated_at = ?"); vals.push(new Date())
+  const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `UPDATE foulad_domain SET ${cols.join(", ")} WHERE id = ? AND tenant_id = ? AND verification_token IS NOT DISTINCT FROM ? AND status IN (${from.map(() => "?").join(", ")}) AND deleted_at IS NULL RETURNING id`,
+    [...vals, d.id, d.tenant_id, d.verification_token, ...from]
+  )
+  if (!rows?.length) return null
+  const [row] = await c.resolve(WEBSITE_MODULE).listDomains({ id: d.id }, { take: 1 })
+  return row ?? null
+}
+
 /** Reads (or creates) the Cloudflare hostname for a verified domain and updates status, certificate status and readable errors. Activates automatically when both are active. */
 export async function syncDomain(c: C, d: any, opts: { retry?: boolean } = {}) {
   const svc = c.resolve(WEBSITE_MODULE)
@@ -501,14 +527,20 @@ export async function syncDomain(c: C, d: any, opts: { retry?: boolean } = {}) {
     let row = d
     if (d.provider_ref) {
       h = await readCustomHostname(d.provider_ref)
-      if (!h) row = await svc.updateDomains({ id: d.id, provider_ref: null, status: "verified" })
+      if (!h) {
+        const back = await casDomain(c, d, ["verified", "provisioning"], { provider_ref: null, status: "verified" })
+        if (!back) return (await svc.listDomains({ id: d.id }, { take: 1 }))[0] ?? d
+        row = back
+      }
       else if (opts.retry && /timed_out/.test(h.ssl_status ?? "")) h = await retryValidation(d.provider_ref)
     }
     if (!h) h = await provisionCustomHostname(d.hostname, null, await databaseHostnameCount(svc), log(c))
     const live = h.hostname_status === "active" && h.ssl_status === "active"
     const errors = live ? [] : errorsFromEdge(h)
     const cf = { hostname_status: h.hostname_status, ssl_status: h.ssl_status, ownership_verification: h.ownership_verification, validation_records: h.validation_records, synced_at: now.toISOString() }
-    const updated = await svc.updateDomains({ id: d.id, provider_ref: h.provider_ref, status: live ? "active" : "provisioning", ssl_status: h.ssl_status, last_checked_at: now, dns_status: { ...(row.dns_status ?? {}), cf, errors } })
+    const updated = await casDomain(c, row, ["verified", "provisioning"], { provider_ref: h.provider_ref, status: live ? "active" : "provisioning", ssl_status: h.ssl_status, last_checked_at: now, dns_status: { ...(row.dns_status ?? {}), cf, errors } })
+    // The row changed hands or was removed while Cloudflare was called: nothing of this result applies to it.
+    if (!updated) return (await svc.listDomains({ id: d.id }, { take: 1 }))[0] ?? d
     if (live && d.status !== "active") {
       // First live custom domain of a business becomes its primary (canonical) address; the sedra.one address stays as the default.
       const primary = await svc.listDomains({ tenant_id: d.tenant_id, is_primary: true, status: { $ne: "removed" } }, { take: 1 })
@@ -517,7 +549,8 @@ export async function syncDomain(c: C, d: any, opts: { retry?: boolean } = {}) {
     return updated
   } catch (e: any) {
     try { log(c)?.warn?.(`[sedra] custom domain sync failed for ${d.id}: ${String(e?.details?.reason ?? e?.message ?? e).slice(0, 160)}`) } catch {}
-    return svc.updateDomains({ id: d.id, last_checked_at: now, dns_status: { ...(d.dns_status ?? {}), errors: [e?.details?.reason === "custom_domain_capacity" ? CAPACITY_ERROR : EDGE_TEMPORARY] } })
+    const errored = await casDomain(c, d, [d.status], { last_checked_at: now, dns_status: { ...(d.dns_status ?? {}), errors: [e?.details?.reason === "custom_domain_capacity" ? CAPACITY_ERROR : EDGE_TEMPORARY] } })
+    return errored ?? (await svc.listDomains({ id: d.id }, { take: 1 }))[0] ?? d
   }
 }
 
@@ -563,7 +596,10 @@ async function verifyOwnership(c: C, d: any) {
     dns.error = String(e?.message ?? e).slice(0, 120)
   }
   if (status === "pending_verification" && Date.now() - armedAt(d) > PENDING_EXPIRY_MS) dns.expired = true
-  return svc.updateDomains({ id: d.id, status, dns_status: dns, last_checked_at: new Date(), ...(status === "verified" && !d.verified_at ? { verified_at: new Date() } : {}) })
+  // Compare-and-set: the proof applies only to the claim it was checked for (same business, same token, still pending).
+  // A claim taken over by another business in the meantime is left as it is.
+  const updated = await casDomain(c, d, ["pending_verification"], { status, dns_status: dns, last_checked_at: new Date(), ...(status === "verified" ? { verified_at: FIRST_VERIFIED } : {}) })
+  return updated ?? (await svc.listDomains({ id: d.id }, { take: 1 }))[0] ?? d
 }
 
 export async function addDomain(c: C, tenantId: string, hostnameRaw: string, opts: { connect_apex?: boolean } = {}) {
@@ -591,8 +627,13 @@ export async function addDomain(c: C, tenantId: string, hostnameRaw: string, opt
   const fields = { tenant_id: tenantId, kind: "custom" as const, status: "pending_verification", verification_token: token, is_primary: false, verified_at: null, ssl_status: null, provider_ref: null, dns_status: { armed_at: new Date().toISOString() } }
   let row: any
   try {
-    row = existing ? await svc.updateDomains({ id: existing.id, ...fields }) : await svc.createDomains({ hostname, ...fields })
+    if (existing) {
+      // Takeover of an unproven or failed claim: only while it is still exactly the claim read above.
+      row = await casDomain(c, existing, [existing.status], fields)
+      if (!row) throw new FouladError("conflict", "This hostname is already used by another business", { reason: "hostname_claimed" })
+    } else row = await svc.createDomains({ hostname, ...fields })
   } catch (e) {
+    if (e instanceof FouladError) throw e
     // Lost a race on the unique hostname index: another business claimed it first.
     const [now] = await svc.listDomains({ hostname }, { take: 1 })
     if (now && now.tenant_id !== tenantId) throw new FouladError("conflict", "This hostname is already used by another business", { reason: "hostname_claimed" })
@@ -631,7 +672,10 @@ export async function syncCustomDomains(c: C, max = 100) {
   for (const row of rows) {
     out.examined++
     try {
-      let d = row
+      // The list is minutes old by the time later rows are reached: work on the row as it is now.
+      const [cur] = await svc.listDomains({ id: row.id }, { take: 1 })
+      if (!cur || cur.kind !== "custom" || !["pending_verification", "verified", "provisioning"].includes(cur.status)) continue
+      let d = cur
       if (d.status === "pending_verification") {
         if (d.dns_status?.expired) { out.skipped_expired++; continue }
         d = await verifyOwnership(c, d)
@@ -662,7 +706,8 @@ export async function removeDomain(c: C, tenantId: string, domainId: string) {
   const svc = c.resolve(WEBSITE_MODULE)
   const [d] = await svc.listDomains({ id: domainId, tenant_id: tenantId }, { take: 1 })
   if (!d || d.status === "removed") throw new FouladError("not_found", "Domain not found")
-  if (edgeConfigured() && d.provider_ref) await deprovision(d.hostname, d.provider_ref)
+  // Only custom domains own a Cloudflare hostname and route; legacy sedra.one rows are only marked removed.
+  if (edgeConfigured() && d.kind === "custom" && d.provider_ref) await deprovision(d.hostname, d.provider_ref)
   return svc.updateDomains({ id: d.id, status: "removed", is_primary: false, provider_ref: null, ssl_status: null, dns_status: null })
 }
 

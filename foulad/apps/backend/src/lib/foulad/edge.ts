@@ -57,7 +57,8 @@ async function ensureRoute(hostname: string) {
 }
 async function dropRoute(hostname: string) {
   const routes: any[] = await cf("GET", "/workers/routes")
-  for (const r of routes.filter((x) => x.pattern === `${hostname}/*`)) await cf("DELETE", `/workers/routes/${r.id}`)
+  // Only the route Core created for this hostname (pointing at the sites Worker); never a platform route.
+  for (const r of routes.filter((x) => x.pattern === `${hostname}/*` && x.script === SITES_WORKER)) await cf("DELETE", `/workers/routes/${r.id}`)
 }
 
 const view = (ch: any): EdgeHostname => ({
