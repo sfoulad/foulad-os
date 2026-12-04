@@ -7,9 +7,11 @@
 # - push to foulad/main, the nightly schedule, merge_group and workflow_dispatch: EVERYTHING.
 # - pull_request: the `changes` job compares the PR's whole diff (GitHub's pull request file list, i.e. against the merge
 #   base with foulad/main, never against the previous push) with an explicit allowlist. Only a PR whose files are ALL inside
-#   an allowlist may skip work: storefront only (storefront Worker checks), mcp-gateway only (gateway Worker checks) or
-#   documentation only (nothing). Any other path, a lockfile, foulad/docs/contracts/**, foulad/tools/**, .github/** or
-#   foulad/packages/** runs everything. Unmatched paths run everything (default to full).
+#   an allowlist may skip work: storefront only (storefront Worker checks), mcp-gateway (gateway Worker checks PLUS the full
+#   backend, because the MCP regression suite runs in backend-acceptance) or documentation only (nothing). Any other path,
+#   a lockfile, foulad/docs/contracts/**, foulad/docs/merchant/legal-templates/**, foulad/tools/**, .github/** or
+#   foulad/packages/** runs everything, as does a PR of 3000 or more files. Unmatched paths run everything (default to
+#   full). The brand-name guard (it scans every tracked file under foulad/) runs on every event in the `guards` job.
 # - Any backend change runs the FULL backend: build + unit, all four integration shards and the acceptance suites.
 # - There is no native merge queue, so: the PR run covers the changed areas, and the push to foulad/main ALWAYS runs the
 #   full suite on the merged tree (never skipped because the PR head was green on an older base). Railway "Wait for CI"
@@ -70,6 +72,9 @@ jobs:
               - 'foulad/tools/**'
               - 'foulad/packages/**'
               - 'foulad/docs/contracts/**'
+              # Documentation that unit specs or guards read as input (legal-templates specs; brand guard's naming page).
+              - 'foulad/docs/merchant/legal-templates/**'
+              - 'foulad/docs/naming.md'
               - '**/package-lock.json'
               - '**/npm-shrinkwrap.json'
               - '**/yarn.lock'
@@ -97,26 +102,43 @@ jobs:
           GATEWAY: ${{ steps.component.outputs.gateway }}
           FORCE_FULL: ${{ steps.component.outputs.force_full }}
           UNLISTED: ${{ steps.unlisted.outputs.unlisted }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           full=false
           if [ "$EVENT" != "pull_request" ] || [ "$FORCE_FULL" = "true" ] || [ "$UNLISTED" = "true" ]; then full=true; fi
-          storefront=$full; gateway=$full
+          # A very large PR: the pull request files API truncates its list (3000 files), so run everything.
+          if [ "${CHANGED_FILES:-0}" -ge 3000 ]; then full=true; fi
+          storefront=$full; gateway=$full; backend=$full
           [ "$STOREFRONT" = "true" ] && storefront=true
           [ "$GATEWAY" = "true" ] && gateway=true
+          # The MCP regression suite runs only in backend-acceptance (against the production-mode server), so a gateway
+          # change must run the full backend as well as the gateway Worker checks.
+          [ "$GATEWAY" = "true" ] && backend=true
           workers=""
           [ "$gateway" = "true" ] && workers='"mcp-gateway"'
           if [ "$storefront" = "true" ]; then workers="${workers:+$workers,}\"storefront\""; fi
           {
-            echo "backend=$full"
+            echo "backend=$backend"
             echo "storefront=$storefront"
             echo "gateway=$gateway"
             echo "workers=[$workers]"
           } | tee -a "$GITHUB_OUTPUT"
           {
             echo "## What runs (event: $EVENT)"
-            echo "- full: \`$full\` (force_full=\`$FORCE_FULL\`, file outside the allowlists=\`$UNLISTED\`)"
-            echo "- backend: \`$full\`, storefront: \`$storefront\`, mcp-gateway: \`$gateway\`"
+            echo "- full: \`$full\` (force_full=\`$FORCE_FULL\`, file outside the allowlists=\`$UNLISTED\`, changed files=\`${CHANGED_FILES:-n/a}\`)"
+            echo "- backend: \`$backend\`, storefront: \`$storefront\`, mcp-gateway Worker: \`$gateway\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Cheap guards that read tracked files of every kind (also documentation and the storefront), so they run on every
+  # event whatever the change filter says. backend-build repeats the brand guard on a full run.
+  guards:
+    name: guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Brand name guard (the Arabic name is written with the owner-approved spelling everywhere; offline)
+        run: node --test foulad/tools/guard/brand-name.test.mjs
 
   backend-build:
     name: backend-build
@@ -391,7 +413,7 @@ jobs:
   ci-required:
     name: ci-required
     if: always()
-    needs: [changes, backend-build, backend-integration, backend-acceptance, workers, docker]
+    needs: [changes, guards, backend-build, backend-integration, backend-acceptance, workers, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -418,6 +440,7 @@ jobs:
               *) echo "::error::$1 is '$result'"; status=1 ;;
             esac
           }
+          check guards true   # always runs: a skipped guards job is a failure
           for job in backend-build backend-integration backend-acceptance docker; do check "$job" "$backend"; done
           if [ "$workers" = "[]" ]; then check workers false; else check workers true; fi
           exit "$status"
