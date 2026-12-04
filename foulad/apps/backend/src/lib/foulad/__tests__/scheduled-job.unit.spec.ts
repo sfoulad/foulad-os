@@ -24,7 +24,7 @@ describe("SEDRA_DISABLE_SCHEDULED_JOBS (test-only switch for the scheduler's cal
   it("skips only the scheduler's call (a scheduling context), never a direct call", async () => {
     process.env.NODE_ENV = "test"
     process.env.SEDRA_DISABLE_SCHEDULED_JOBS = "1"
-    const handler = jest.fn(async () => "ran")
+    const handler = jest.fn(async (..._args: any[]) => "ran")
     const job = scheduledJob(handler)
     expect(await job({}, { scheduledFor: new Date() })).toBeUndefined()
     expect(handler).not.toHaveBeenCalled()
@@ -35,7 +35,7 @@ describe("SEDRA_DISABLE_SCHEDULED_JOBS (test-only switch for the scheduler's cal
   it("runs the scheduler's call when the switch is off", async () => {
     process.env.NODE_ENV = "test"
     delete process.env.SEDRA_DISABLE_SCHEDULED_JOBS
-    const handler = jest.fn(async () => "ran")
+    const handler = jest.fn(async (..._args: any[]) => "ran")
     expect(await scheduledJob(handler)({}, { scheduledFor: new Date() })).toBe("ran")
   })
 })
