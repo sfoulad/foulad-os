@@ -164,9 +164,18 @@ console.log(`customer_auth_v2 reported by the server: ${D15}`)
 let QA = null
 const qaToken = () => (D15 ? QA?.token : undefined)
 
-async function openStore(h, { signedIn = true } = {}) {
+// A site has ONE active preview token: every website.preview_link call replaces the previous one (website.ts createPreviewToken), so an
+// earlier browser's fos_preview is rejected and its store answers 404 "This website is not available.". One link per business per run.
+const PREVIEW_LINKS = new Map()
+async function previewUrl(h) {
+  if (PREVIEW_LINKS.has(h)) return PREVIEW_LINKS.get(h)
   const r = await invoke(h === SHOP ? "ai" : "owner", "website.preview_link", {}, { tenant: h, write: true })
   if (!r.json?.data?.preview_url) throw new Error(`preview link for ${h}: ${brief(r)}`)
+  PREVIEW_LINKS.set(h, r.json.data.preview_url)
+  return r.json.data.preview_url
+}
+async function openStore(h, { signedIn = true } = {}) {
+  const r = { json: { data: { preview_url: await previewUrl(h) } } }
   const u = new URL(r.json.data.preview_url)
   const b = new Browser(u.origin, "/" + u.pathname.split("/")[1], h)
   if (D15 && signedIn && QA) b.jar.set("fos_ct", QA.token)
@@ -343,9 +352,10 @@ await step("4a", D15 ? "signed-in checkout: the QA customer sees the details for
   else assert(co.status === 200 && /continue as a guest/.test(text(co.html)), `checkout ${co.status} ${alertOf(co.html)}`)
   ev.email = `qa-journey-${rid()}@example.com`
   await details(shopper, "delivery", ev.email)
-  const c = await api("GET", `/store/carts/${ev.cart}?fields=email,customer_id`, { pk: PK[SHOP] })
+  // The Store API silently drops a field that is not in the route's allowed list: `customer_id` is not, `customer.id` is.
+  const c = await api("GET", `/store/carts/${ev.cart}?fields=email,customer.id`, { token: qaToken(), pk: PK[SHOP] })
   assert(c.json.cart.email === ev.email, "email not on the cart")
-  return `${D15 ? "signed-in checkout shown" : "guest prompt shown"}; cart email set, customer_id ${c.json.cart.customer_id ?? "none"}`
+  return `${D15 ? "signed-in checkout shown" : "guest prompt shown"}; cart email set, customer ${c.json.cart.customer?.id ?? "none"}`
 })
 await step("4b", "checkout lists only real delivery options (no vending machine)", async () => {
   const co = await shopper.get("/checkout")
@@ -508,8 +518,9 @@ if (D15) {
     assert(/action="[^"]*\/checkout\/details"/.test(back.html) && !isSignInGate(back.html), "checkout after sign-in is not the signed-in checkout")
     const after = await cartSnapshot(cartId)
     assert(b.jar.get("fos_cart") === cartId && sameCart(after, before), `cart after sign-in differs: ${JSON.stringify(before)} -> ${JSON.stringify(after)} (cookie ${b.jar.get("fos_cart")})`)
-    const owner_ = (await api("GET", `/store/carts/${cartId}?fields=id,customer_id`, { token: qaToken(), pk: PK[SHOP] })).json?.cart
-    assert(owner_?.customer_id === QA.customer_id, `the cart was not attached to the signed-in customer: ${owner_?.customer_id}`)
+    // `customer.id`, not `customer_id`: the Store API drops fields outside the route's allowed list, so `customer_id` always reads undefined.
+    const owner_ = (await api("GET", `/store/carts/${cartId}?fields=id,customer.id`, { token: qaToken(), pk: PK[SHOP] })).json?.cart
+    assert(owner_?.customer?.id === QA.customer_id, `the cart was not attached to the signed-in customer: ${owner_?.customer?.id}`)
     // Complete with the cash-on-delivery path used above.
     await details(b, "delivery", `qa-journey-${rid()}@example.com`)
     const ad = await b.post("/checkout/address", { ...ADDRESS, option_id: STANDARD.id })

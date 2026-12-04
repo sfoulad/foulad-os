@@ -86,6 +86,11 @@ async function linkedCustomer() {
   if (ctx.cust) return ctx.cust
   if (D15) {
     ctx.qa = ctx.qa ?? (await signInQaCustomer({ base: BASE, publishableKey: PK }))
+    // The cached session (QA_SESSION_CACHE) may belong to an account re-created after customer-accounts deleted the old one, which is
+    // not yet linked to qa-shop (staff holds with its customer_id would answer 409 customer_identification_required). Link it the way
+    // a signed-in customer does (idempotent); no new phone sign-in.
+    const link = await http("POST", "/store/sedra/customers/link", { token: ctx.qa.token, pk: PK })
+    assert(link.status === 200 && link.json?.linked === true, `link QA customer to ${T}: ${link.status} ${JSON.stringify(link.json).slice(0, 200)}`)
     ctx.cust = ctx.qa.customer_id
   } else {
     const email = `booking-cust-${rid()}@example.com`, password = `Bk-${rid()}-pass1!`
