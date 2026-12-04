@@ -90,6 +90,9 @@ async function linkedCustomer() {
     const email = `booking-cust-${rid()}@example.com`, password = `Bk-${rid()}-pass1!`
     const reg = await http("POST", "/auth/customer/emailpass/register", { body: { email, password } })
     assert(reg.status === 200, `register customer ${reg.status}`)
+    // The registration token has no customer yet: create the customer record, then sign in (same as acceptance.mjs).
+    const cu = await http("POST", "/store/customers", { token: reg.json.token, pk: PK, body: { email, first_name: "Booking", last_name: "Customer" } })
+    assert(cu.status === 200, `create customer ${cu.status} ${JSON.stringify(cu.json).slice(0, 200)}`)
     const login = await http("POST", "/auth/customer/emailpass", { body: { email, password } })
     assert(login.status === 200 && login.json?.token, `customer login ${login.status}`)
     const link = await http("POST", "/store/sedra/customers/link", { token: login.json.token, pk: PK })
@@ -183,12 +186,14 @@ await check("staff identification (option A): app-style guest -> staff_recorded,
     const r = await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, ...extra }, { idempotency_key: key() })
     assert(r.status === 409 && r.json.error.code === "conflict" && r.json.error.details.reason === "customer_identification_required" && r.json.error.user_message?.en && r.json.error.user_message?.ar, `${what}: ${r.status} ${JSON.stringify(r.json).slice(0, 250)}`)
   }
-  await refused({}, "no customer")
+  // Signed-in staff with nothing typed: the contact rule of orders.create answers (400 staff_identification_required).
+  const none = await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start }, { idempotency_key: key() })
+  assert(none.status === 400 && none.json.error.details.reason === "staff_identification_required", `no customer: ${none.status} ${JSON.stringify(none.json).slice(0, 200)}`)
   await refused({ customer_id: "cus_01JXXXXXXXXXXXXXXXXXXXXXXX" }, "a customer not linked to this business")
   const noContact = await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Walk In" } }, { idempotency_key: key() })
-  assert(noContact.status === 409 && noContact.json.error.details.reason === "staff_identification_required", `a name alone is not an identity: ${noContact.status} ${JSON.stringify(noContact.json).slice(0, 200)}`)
+  assert(noContact.status === 400 && noContact.json.error.details.reason === "staff_identification_required", `a name alone is not an identity: ${noContact.status} ${JSON.stringify(noContact.json).slice(0, 200)}`)
   // The shipped app sends guest {name, phone}; a typed contact that matches nobody here is recorded, never linked, and the answer does not reveal which.
-  const shape = (b) => JSON.stringify({ status: b.status, customer: b.customer, identity: b.identity, keys: Object.keys(b).sort() })
+  const shape = (b) => JSON.stringify({ status: b.status, customer_keys: Object.keys(b.customer ?? {}).sort(), identity: b.identity, keys: Object.keys(b).sort() })
   const g = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start, guest: { name: "Walk In", phone: "+97333123456" } }, { idempotency_key: key() }), "app-style guest").booking
   const c = ok(await inv("bookings.hold", { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: start2, contact: { name: "Walk In", phone: "+97333999999" } }, { idempotency_key: key() }), "unmatched contact").booking
   assert(g.identity === "staff_recorded" && c.identity === "staff_recorded", `staff_recorded: ${g.identity} / ${c.identity}`)
