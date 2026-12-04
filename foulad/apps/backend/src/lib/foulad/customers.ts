@@ -11,6 +11,7 @@ import { isLocalDevelopment } from "./runtime-env"
 import { AMR_OF, assertCustomerTokenCurrent, assertHandoffCurrent } from "./customer-auth"
 import { jwtExpiresIn } from "./customer-session"
 import { customerAuthV2 } from "./customer-auth-v2"
+import { assertQaCustomerAllowed } from "./qa-customer"
 import { testEmailSql } from "./test-accounts"
 import { testBusinessSql } from "./test-business"
 
@@ -314,6 +315,8 @@ export async function startHandoff(c: C, authCtx: { actor_id: string; auth_ident
   if (!/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) throw new FouladError("invalid_input", "code_challenge must be BASE64URL(SHA-256(code_verifier))")
   const dest = await tenantOfHost(c, host)
   if (!dest) throw new FouladError("invalid_input", "Unknown store host", { reason: "unknown_host" })
+  // Identity containment: a customer whose only proof is a test number cannot carry its session to a real business.
+  if (dest !== "local") await assertQaCustomerAllowed(c, authCtx.actor_id, null, dest)
   const code = `sdr_ho_${crypto.randomBytes(24).toString("base64url")}`
   await cacheSet(c, `sedra:handoff:${sha256url(code)}`, { customer_id: authCtx.actor_id, auth_identity_id: authCtx.auth_identity_id, host: host.toLowerCase(), challenge: codeChallenge, auth_time: authTime, sf_since: sfSince })
   return { code, expires_in: HANDOFF_TTL_S, host: host.toLowerCase() }
@@ -325,6 +328,8 @@ export async function exchangeHandoff(c: C, tenantId: string, code: string, veri
   if (h.host !== host.toLowerCase() || sha256url(String(verifier)) !== h.challenge) throw new FouladError("unauthenticated", "Code does not match this store", { reason: "code_mismatch" })
   const dest = await tenantOfHost(c, host)
   if (dest !== "local" && dest !== tenantId) throw new FouladError("unauthenticated", "Code does not match this store", { reason: "code_mismatch" })
+  // Identity containment: no session and no business link for a test-number-only (QA) customer at a real business.
+  if (tenantId && tenantId !== "local") await assertQaCustomerAllowed(c, h.customer_id, null, tenantId)
   const auth = c.resolve(Modules.AUTH)
   const ai = await auth.retrieveAuthIdentity(h.auth_identity_id, { relations: ["provider_identities"] })
   if (ai.app_metadata?.customer_id !== h.customer_id) throw new FouladError("unauthenticated", "Account changed", { reason: "invalid_code" })
