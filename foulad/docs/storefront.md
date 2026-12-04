@@ -156,7 +156,9 @@ Owner decision (2026-11-29): subdomains are for Sedra services (api, media, mark
 The storefront renders the website the business publishes from the app (`/store/sedra/site`): home sections (hero, text, image_banner, faq, contact/locations, product_collection, booking_cta), pages at `/pages/{slug}`, header and footer navigation, social links, contact details, logo, favicon and SEO (title, description, Open Graph image). `?preview=<token>` shows the draft for one browser session (noindex, banner). Product pages offer variant choice, a gallery and one JSON-LD offer per variant. Unpublished websites fall back to the default layout.
 
 
-### Theme Store themes and contrast (2026-12-08)
+### Theme manifests and contrast
+
+Theme choice is governed by [ADR 0020](adr/0020-single-sedra-theme.md): the Sedra theme is the single theme for new websites and the themes below are retired for choosing (kept for websites already on them). This section describes how manifests render, not which theme to pick.
 
 - Themes are repo manifests (`apps/backend/src/lib/foulad/themes/manifests/<id>/<version>.json`). The site resolver layers the manifest, then the merchant's configuration, then a campaign overlay slot (`resolveSite`, backend; `resolveRender`, storefront).
 - Variants are body classes (`tsv v-<slot>-<value>`) styled in `src/theme-css.ts`. There is no per-theme code. Legacy themes use `classic` for every slot and get no classes.

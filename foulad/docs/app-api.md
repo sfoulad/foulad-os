@@ -130,6 +130,8 @@ described in public repositories, the developer portal or AI-readable exports.
 
 ## Theme Store v1 (additive, 2026-12-08)
 
+Theme choice is closed by [ADR 0020](adr/0020-single-sedra-theme.md): only the Sedra theme, or the theme a website already has, can be set, previewed or applied; anything else is `409 conflict`, `details.reason: "theme_retired"` (validate: issue code `theme_retired` at `/theme_id`). Each theme in `website.themes.list` and `website.themes.get` gains `selectable` and `retired` (additive).
+
 All under `/sedra/app/businesses/{t}/` (`/foulad` aliases too). Writes take `idempotency_key`; errors carry `details.reason`.
 
 | Endpoint | Capability (role) | Notes |
