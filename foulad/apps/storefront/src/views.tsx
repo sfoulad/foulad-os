@@ -233,7 +233,7 @@ details.dd>summary::after{content:"";flex:none;width:6px;height:6px;border:solid
 .acct-entry{gap:6px;padding-inline:10px}.acct-entry .lbl{font-size:14px;font-weight:500;white-space:nowrap}
 /* Footer: compact, link groups under headings */
 .foot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px 24px;margin:0 0 10px}.foot-col h2{margin:0 0 2px;font-size:13px;font-weight:600;color:var(--text);font-family:var(--font);letter-spacing:0}.foot-col ul{list-style:none;margin:0;padding:0}.foot-col li{padding:0;overflow-wrap:anywhere}
-footer.site .foot-col a{min-height:40px;min-width:44px}.foot-col .hours{padding:4px 0}.foot-text{margin:0 0 10px}.foot-base{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;border-top:1px solid var(--line);padding-top:10px;font-size:13px}.foot-base>*{margin:0}
+footer.site .foot-col a{min-height:40px;min-width:44px}.foot-col .hours{padding:4px 0}.foot-text{margin:0 0 10px}.foot-base{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;border-top:1px solid var(--line);padding-top:10px;font-size:13px}.foot-base>*{margin:0}.foot-base a.powered{color:inherit;text-decoration:underline;text-underline-offset:2px}
 @media (max-width:760px){.foot-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px}.foot-col.biz{grid-column:1/-1}footer.site .foot-col a{min-height:44px;min-width:44px}}
 `
 
@@ -393,7 +393,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
             <FooterSite ctx={ctx} />
             <div class="foot-base">
               <div>© {yearText(new Date().getFullYear(), ctx.locale)} {tx(ctx.locale, ctx.business?.trading_name) || (ctx.locale === "ar" && tn.name_ar) || tn.name}{tn.demo_data !== false ? ` · ${ctx.t.demo}` : ""}</div>
-              <div class="small">{ctx.t.powered}</div>
+              <div class="small"><a class="powered" href="https://sedra.one" rel="noopener">{ctx.t.powered}</a></div>
             </div>
           </div>
         </footer>

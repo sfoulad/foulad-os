@@ -60,3 +60,20 @@ test("quick add: no button when the store cannot take orders, and none outside t
   const legacy = await storefront()
   assert.doesNotMatch((await legacy.get("/products")).html, /class="qa-btn"|card-qa/)
 })
+
+test("compact footer (Sedra theme): folding link groups, contact as named icon buttons, legal identity kept", async () => {
+  const sf = await sedraStore()
+  const site = sf.backend.site
+  site.config.footer = { ...(site.config.footer ?? {}), show_locations: true }
+  site.config.contact = { phone: "+973 1700 0000", whatsapp: "+973 3300 0000", email: "hi@x.test", address: { en: "Road 1, Manama", ar: "طريق 1، المنامة" } }
+  site.business = { legal_name: { en: "QA Trading W.L.L.", ar: "كيو إيه للتجارة" }, cr_number: "12345", cr_branch: "1" }
+  const f = /<footer class="site"[\s\S]*?<\/footer>/.exec((await sf.get("/")).html)[0]
+  assert.match(f, /<details class="fc-acc"><summary>Shop<\/summary><nav aria-label="Shop"><ul><li><a href="\/products">All products<\/a>/)
+  assert.match(f, /<details class="fc-acc"><summary>Help<\/summary>/)
+  assert.match(f, /<a href="tel:\+97317000000" aria-label="Call \+973 1700 0000"/)
+  assert.match(f, /<a href="https:\/\/wa\.me\/97333000000" aria-label="WhatsApp \+973 3300 0000"/)
+  assert.match(f, /<a href="mailto:hi@x\.test" aria-label="hi@x\.test"/)
+  assert.match(f, /QA Trading W\.L\.L\. · CR 12345-1/)
+  assert.match(f, /Road 1, Manama/)
+  assert.doesNotMatch(f, /<details[^>]* open/)
+})
