@@ -85,6 +85,25 @@ export function themeTokens(theme: any) {
   }
 }
 
+/** #rrggbb mix of `a` into `b` by `p` (0..1); null when either is not a 6-digit hex. */
+export function mixHex(a: string, b: string, p: number): string | null {
+  const re = /^#([0-9a-f]{6})$/i
+  const x = re.exec(String(a)), y = re.exec(String(b))
+  if (!x || !y) return null
+  const ch = (h: string, i: number) => parseInt(h.slice(i, i + 2), 16)
+  return "#" + [0, 2, 4].map((i) => Math.round(ch(x[1], i) * p + ch(y[1], i) * (1 - p)).toString(16).padStart(2, "0")).join("")
+}
+/**
+ * The phone's status-bar colour (meta theme-color). In the Sedra theme the page starts with the announcement bar (a 4% wash of
+ * the text colour over the background), so the status bar takes the same colour and the two read as one band; otherwise, and in
+ * dark appearance, the theme's primary colour as before.
+ */
+export function statusBarColor(design: string | null | undefined, appearance: string, theme: any, bar: boolean): string {
+  const primary = theme.colors?.primary ?? "#111827"
+  if (design !== "sedra" || !bar || appearance === "dark") return primary
+  const k = themeTokens(theme)
+  return mixHex(k.text, k.background, 0.04) ?? primary
+}
 function themeCss(theme: any, headingArabic: string | null = null) {
   const k = themeTokens(theme)
   const latin = theme?.font_latin ?? "Inter"
@@ -316,7 +335,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
         <link rel="icon" href={iconHref} />
         {ctx.preview || noindex ? <meta name="robots" content="noindex" /> : null}
         {heroPre.map(([u, media, sizes]) => <link rel="preload" as="image" href={u} {...(responsiveSrcset(u) ? { imagesrcset: responsiveSrcset(u)!, imagesizes: sizes } : {})} {...(media ? { media } : {})} fetchpriority="high" />)}
-        <meta name="theme-color" content={theme.colors?.primary ?? "#111827"} />
+        <meta name="theme-color" content={statusBarColor(r.design, appearance, theme, !!announce && !cmp && !ctx.preview)} />
         {ctx.fontFaces ? (
           <>
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />

@@ -59,6 +59,7 @@ const HEADER = `${hdr("background:color-mix(in srgb,var(--bg) 84%,transparent);c
 .ds-sedra .icon{border-radius:999px;color:var(--text)}.ds-sedra a.icon:hover,.ds-sedra summary.icon:hover{background:var(--wash)}.ds-sedra .icon .lang{font-size:13px;font-weight:600}
 .ds-sedra .badge{background:var(--primary);color:var(--on-primary);box-shadow:0 0 0 2px var(--bg)}
 .ds-sedra .bar{background:var(--wash);color:var(--text);border-bottom:1px solid var(--hairline);font-size:13px;font-weight:500;padding:8px 16px;letter-spacing:0}.ds-sedra .bar.preview{background:#7a5b00;color:#fff}
+html:has(> body.ds-sedra > .bar:not(.preview)){background:color-mix(in srgb,var(--text) 4%,var(--bg))}
 .ds-sedra .menu-panel{margin:0;padding:6px 16px 16px;background:var(--bg);border-bottom:1px solid var(--hairline);box-shadow:var(--shadow-lg);animation:ds-sheet .22s var(--ease) both}
 .ds-sedra .menu-panel a{min-height:52px;font-size:17px;font-weight:500;border-bottom:1px solid var(--hairline)}
 .ds-sedra .tabbar{background:color-mix(in srgb,var(--bg) 86%,transparent);-webkit-backdrop-filter:saturate(1.8) blur(18px);backdrop-filter:saturate(1.8) blur(18px);border-top:1px solid var(--hairline)}
