@@ -56,8 +56,12 @@ export function feedEventViolation(e: any, erpBusinessId: string): string | null
   if (Buffer.byteLength(JSON.stringify(e.data), "utf8") > ERP_FEED_MAX_DATA_BYTES) return "data_size"
   if ((ERP_FEED_CANCEL_TYPES as readonly string[]).includes(e.type)) {
     if (e.entity_version < 2) return "entity_version"
-    if (!str(e.data.cancels_event_id, 200) || !e.data.cancels_event_id.startsWith("erp:")) return "cancels_event_id"
+    // The cancellation names the issue of the same entity: its own id with version 1.
+    if (!/:v\d+$/.test(e.event_id) || e.data.cancels_event_id !== e.event_id.replace(/:v\d+$/, ":v1")) return "cancels_event_id"
   }
+  // Amounts are compared by inbound reconciliation: they must be finite numbers.
+  const amountKey = e.type.startsWith("depreciation.") ? "amount" : "total"
+  if (typeof e.data[amountKey] !== "number" || !Number.isFinite(e.data[amountKey])) return `data.${amountKey}`
   return null
 }
 
@@ -106,7 +110,7 @@ export async function applyFeedPage(c: any, biz: { id: string; tenant_id: string
   return out
 }
 
-export type FeedSummary = ApplySummary & { pages: number; skipped?: string; refused?: string }
+export type FeedSummary = ApplySummary & { pages: number; skipped?: string; refused?: string; caught_up?: boolean }
 
 /** Pulls and applies the ERP feed of one business, up to `maxPages` pages. */
 export async function pullErpFeed(c: any, tenantId: string, opts: { env?: NodeJS.ProcessEnv; now?: Date; config?: ErpGatewayConfig | null; fetchPage?: (cfg: ErpGatewayConfig, business: string, after: string | null) => Promise<FeedPage>; maxPages?: number } = {}): Promise<FeedSummary> {
@@ -141,7 +145,7 @@ export async function pullErpFeed(c: any, tenantId: string, opts: { env?: NodeJS
     out.ignored_stale += s.ignored_stale
     out.duplicate += s.duplicate
     if (page.next) cursor = page.next
-    if (!page.has_more || !page.next) break
+    if (!page.has_more || !page.next) { out.caught_up = true; break }
   }
   if (out.applied || out.ignored_stale) await auditFeed(c, tenantId, "succeeded", { erp_business_id: biz.erp_business_id }, { ...out }, null)
   return out
@@ -149,20 +153,22 @@ export async function pullErpFeed(c: any, tenantId: string, opts: { env?: NodeJS
 
 /** Every ready business; one failing business never stops the others. Called by the erp-sweep job. */
 export async function pullErpFeeds(c: any, opts: Parameters<typeof pullErpFeed>[2] = {}) {
-  if (!erpSyncEnabled(opts.env ?? process.env)) return { businesses: 0, applied: 0, refused: 0, skipped: "disabled" as const }
+  if (!erpSyncEnabled(opts.env ?? process.env)) return { businesses: 0, applied: 0, refused: 0, caught_up: [] as string[], skipped: "disabled" as const }
   const businesses = await svc(c).listErpBusinesses({ state: "ready" }, { take: 500 })
   let applied = 0, refused = 0
+  const caught_up: string[] = []
   for (const b of businesses) {
     try {
       const r = await pullErpFeed(c, b.tenant_id, opts)
       applied += r.applied
+      if (r.caught_up) caught_up.push(b.tenant_id)
       if (r.refused) refused += 1
     } catch {
       refused += 1
       try { c.resolve?.("logger")?.warn?.(`[erp] feed pull failed for ${b.erp_business_id}`) } catch { /* logging never fails a pull */ }
     }
   }
-  return { businesses: businesses.length, applied, refused }
+  return { businesses: businesses.length, applied, refused, caught_up }
 }
 
 const amountOf = (d: any): number | null => { const v = d?.total ?? d?.amount; return typeof v === "number" && Number.isFinite(v) ? v : null }
@@ -177,9 +183,11 @@ export type InboundReconcileSummary = { checked: number; matched: number; mismat
  * - A row is `matched` when the ERP has published that event with the same amount (a cancellation: the document is cancelled).
  *   An issued document that was cancelled afterwards still matches: its cancellation is a separate event.
  * - Totals: `matched` when Core's counts and amounts per kind equal the feed's; `behind` when Core holds fewer (it has not pulled
- *   the newest pages yet); otherwise `mismatch`.
+ *   the newest pages yet); otherwise `mismatch`. When the pull just before reached the end of the feed (`caughtUp`), holding fewer
+ *   means the feed has events Core's cursor cannot reach: that is a `mismatch` too (the backstop for any cursor defect).
+ * - Audit on change only: a row is reported when its status changes, the totals when they become `mismatch`.
  */
-export async function reconcileInbound(c: any, tenantId: string, opts: { env?: NodeJS.ProcessEnv; now?: Date; config?: ErpGatewayConfig | null; reconcile?: (cfg: ErpGatewayConfig, business: string, ids: string[]) => Promise<ReconcileResult>; limit?: number } = {}): Promise<InboundReconcileSummary> {
+export async function reconcileInbound(c: any, tenantId: string, opts: { env?: NodeJS.ProcessEnv; now?: Date; config?: ErpGatewayConfig | null; reconcile?: (cfg: ErpGatewayConfig, business: string, ids: string[]) => Promise<ReconcileResult>; limit?: number; caughtUp?: boolean } = {}): Promise<InboundReconcileSummary> {
   const env = opts.env ?? process.env
   const out: InboundReconcileSummary = { checked: 0, matched: 0, mismatch: 0, erp_missing: 0, totals: null }
   if (!erpSyncEnabled(env)) return { ...out, skipped: "disabled" }
@@ -191,9 +199,9 @@ export async function reconcileInbound(c: any, tenantId: string, opts: { env?: N
   if (!biz || biz.state !== "ready") return { ...out, skipped: "not_ready" }
   const now = opts.now ?? new Date()
   const { rows } = await pg(c).raw(
-    `select id, event_id, type, data from foulad_erp_inbound
+    `select id, event_id, type, data, reconcile_status from foulad_erp_inbound
       where tenant_id = ? and deleted_at is null and coalesce(reconcile_status, '') <> 'matched'
-      order by erp_timestamp asc limit ?`, [tenantId, Math.min(opts.limit ?? 500, 500)])
+      order by reconciled_at asc nulls first, erp_timestamp asc limit ?`, [tenantId, Math.min(opts.limit ?? 500, 500)])
   // An empty id list still asks for the totals: one known-missing id keeps the request valid.
   const ids = rows.length ? rows.map((r: any) => r.event_id) : [`erp:${biz.erp_business_id}:invoice:none:v1`]
   const res = await (opts.reconcile ?? ((cf, b, i) => reconcileEvents(cf, b, i)))(cfg, biz.erp_business_id, ids)
@@ -207,13 +215,15 @@ export async function reconcileInbound(c: any, tenantId: string, opts: { env?: N
       : same(amountOf(r.data), f.amount) ? "matched" : "mismatch"
     out.checked += 1
     out[status] += 1
-    if (status !== "matched") problems.push({ event_id: r.event_id, reason: status })
+    if (status !== "matched" && status !== r.reconcile_status) problems.push({ event_id: r.event_id, reason: status })
     await pg(c).raw(`update foulad_erp_inbound set reconcile_status = ?, reconciled_at = ?, updated_at = ? where id = ?`, [status, now, now, r.id])
   }
   const feedTotals = res.totals?.feed
   if (feedTotals) {
     const { rows: mine } = await pg(c).raw(
-      `select type, count(*)::int as n, coalesce(sum(coalesce((data->>'total')::numeric, (data->>'amount')::numeric)), 0)::float as amount
+      `select type, count(*)::int as n,
+              coalesce(sum(case when jsonb_typeof(data->'total') = 'number' then (data->>'total')::numeric
+                                when jsonb_typeof(data->'amount') = 'number' then (data->>'amount')::numeric else 0 end), 0)::float as amount
          from foulad_erp_inbound where tenant_id = ? and deleted_at is null group by type`, [tenantId])
     let behind = false, mismatch = false
     for (const kind of Object.keys(KIND_OF).map((t) => KIND_OF[t]).filter((k, i, a) => a.indexOf(k) === i)) {
@@ -226,22 +236,25 @@ export async function reconcileInbound(c: any, tenantId: string, opts: { env?: N
         else if (Math.abs(core.amount - erpAmount) >= 0.0005) mismatch = true
       }
     }
+    if (behind && !mismatch && opts.caughtUp) { mismatch = true; problems.push({ event_id: "*", reason: "totals_unreachable" }) }
+    else if (mismatch) problems.push({ event_id: "*", reason: "totals_mismatch" })
     out.totals = mismatch ? "mismatch" : behind ? "behind" : "matched"
     await svc(c).updateErpBusinesses({ id: biz.id, feed_reconcile_status: out.totals, feed_reconciled_at: now })
-    if (mismatch) problems.push({ event_id: "*", reason: "totals_mismatch" })
+    // Still in disagreement since the last pass: already audited.
+    if (mismatch && biz.feed_reconcile_status === "mismatch") problems.splice(problems.findIndex((p) => p.event_id === "*"), 1)
   }
   if (problems.length) await auditFeed(c, tenantId, "failed", { erp_business_id: biz.erp_business_id, reconcile: problems.slice(0, 50) }, { checked: out.checked, mismatch: out.mismatch, erp_missing: out.erp_missing, totals: out.totals }, "inbound_reconcile_disagreement")
   return out
 }
 
 /** Every ready business; one failing business never stops the others. Called by the erp-sweep job after the feed pull. */
-export async function reconcileInboundAll(c: any, opts: Parameters<typeof reconcileInbound>[2] = {}) {
+export async function reconcileInboundAll(c: any, opts: Parameters<typeof reconcileInbound>[2] & { caughtUpTenants?: string[] } = {}) {
   if (!erpSyncEnabled(opts.env ?? process.env)) return { businesses: 0, mismatch: 0, erp_missing: 0, totals_mismatch: 0 }
   const businesses = await svc(c).listErpBusinesses({ state: "ready" }, { take: 500 })
   let mismatch = 0, missing = 0, totals = 0
   for (const b of businesses) {
     try {
-      const r = await reconcileInbound(c, b.tenant_id, opts)
+      const r = await reconcileInbound(c, b.tenant_id, { ...opts, caughtUp: opts.caughtUpTenants?.includes(b.tenant_id) ?? false })
       mismatch += r.mismatch; missing += r.erp_missing; if (r.totals === "mismatch") totals += 1
     } catch {
       try { c.resolve?.("logger")?.warn?.(`[erp] inbound reconcile failed for ${b.erp_business_id}`) } catch { /* logging never fails a sweep */ }

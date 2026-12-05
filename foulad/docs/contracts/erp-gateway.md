@@ -115,6 +115,9 @@ other call, called by the `sedra-erp-sweep` job for every `ready` test business 
   currency}` plus `totals.feed[kind] = {published, published_amount, cancelled, cancelled_amount}`. Each row becomes
   `matched` (same amount; a cancellation also needs `cancelled: true`), `mismatch` or `erp_missing`. Totals per kind:
   `matched`, `behind` (Core holds fewer, it has not pulled yet) or `mismatch` (audited, `inbound_reconcile_disagreement`).
+  Holding fewer right after a pull that reached the end of the feed is a `mismatch` (`totals_unreachable`). Audits are
+  written on change only. `cancels_event_id` must be the v1 id of the same entity, and `data.total` (`data.amount` for
+  depreciation) must be a finite number (`feed_contract:data.total` / `data.amount`).
 - Status: `accounting.sync_status.inbound`. Decision: ADR 0021 addendum.
 
 ## Durability and catch-up

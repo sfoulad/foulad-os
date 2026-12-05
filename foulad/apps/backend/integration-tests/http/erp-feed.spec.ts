@@ -31,7 +31,7 @@ medusaIntegrationTestRunner({
       const ev = (tenantId: string, n: number, extra: any = {}) => ({
         event_id: `erp:invoice:ACC-SINV-${n}:v1`, origin: "erp", business_id: erpBusinessId(tenantId), entity_type: "Sales Invoice", entity_id: `ACC-SINV-${n}`,
         entity_version: 1, type: "invoice.issued", correlation_id: null, causation_id: null, actor_id: "erp-user", timestamp: "2026-12-05T08:00:00Z",
-        data: { document: `ACC-SINV-${n}`, grand_total: 5.5, currency: "BHD" }, ...extra,
+        data: { document: `ACC-SINV-${n}`, total: 5.5, currency: "BHD" }, ...extra,
       })
       /** A fake feed: pages keyed by the cursor asked for (null = from the start); records each request. */
       const feed = (pages: Record<string, FeedPage>) => {
@@ -92,13 +92,13 @@ medusaIntegrationTestRunner({
       it("two businesses with the same ERP document name each keep their own document (ids are per site)", async () => {
         // Each business is its own ERPNext site with its own naming series: the same event id is a different document.
         const a = feed({ START: { kind: "ok", events: [ev(t.A.id, 1)], next: "a1", has_more: false } })
-        const b = feed({ START: { kind: "ok", events: [ev(t.B.id, 1, { data: { document: "ACC-SINV-1", grand_total: 9.25, currency: "BHD" } })], next: "b1", has_more: false } })
+        const b = feed({ START: { kind: "ok", events: [ev(t.B.id, 1, { data: { document: "ACC-SINV-1", total: 9.25, currency: "BHD" } })], next: "b1", has_more: false } })
         expect(await pullErpFeed(c(), t.A.id, { env: ON, config: CFG, fetchPage: a.fetchPage })).toMatchObject({ applied: 1, duplicate: 0 })
         expect(await pullErpFeed(c(), t.B.id, { env: ON, config: CFG, fetchPage: b.fetchPage })).toMatchObject({ applied: 1, duplicate: 0 })
         const [ra] = await inbound(t.A.id)
         const [rb] = await inbound(t.B.id)
         expect([ra.event_id, rb.event_id]).toEqual(["erp:invoice:ACC-SINV-1:v1", "erp:invoice:ACC-SINV-1:v1"])
-        expect([ra.data.grand_total, rb.data.grand_total]).toEqual([5.5, 9.25])
+        expect([ra.data.total, rb.data.total]).toEqual([5.5, 9.25])
         expect([ra.erp_business_id, rb.erp_business_id]).toEqual([erpBusinessId(t.A.id), erpBusinessId(t.B.id)])
         // A replay in either business is still deduplicated within that business.
         expect(await pullErpFeed(c(), t.B.id, { env: ON, config: CFG, fetchPage: async () => ({ kind: "ok", events: [ev(t.B.id, 1)], next: "b2", has_more: false }) })).toMatchObject({ applied: 0, duplicate: 1 })
@@ -120,7 +120,8 @@ medusaIntegrationTestRunner({
         expect(await pullErpFeed(c(), A, { env: ON, config: CFG, fetchPage: foreign.fetchPage })).toMatchObject({ refused: "feed_contract:business_id", applied: 0 })
         expect(await inbound(A)).toEqual([])
         expect(await biz(A)).toMatchObject({ feed_cursor: "c0", feed_error_reason: "feed_contract:business_id" })
-        for (const [bad, field] of [[{ origin: "core" }, "origin"], [{ type: "stock.adjusted" }, "type"], [{ entity_version: 0 }, "entity_version"], [{ data: "x" }, "data"], [{ data: { blob: "x".repeat(70 * 1024) } }, "data_size"]] as const) {
+        for (const [bad, field] of [[{ origin: "core" }, "origin"], [{ type: "stock.adjusted" }, "type"], [{ entity_version: 0 }, "entity_version"], [{ data: "x" }, "data"], [{ data: { blob: "x".repeat(70 * 1024) } }, "data_size"], [{ data: { total: "5.5" } }, "data.total"],
+          [{ type: "depreciation.posted", data: { amount: null } }, "data.amount"]] as const) {
           const f = feed({ c0: { kind: "ok", events: [ev(A, 9, bad)], next: "c1", has_more: false } })
           expect(await pullErpFeed(c(), A, { env: ON, config: CFG, fetchPage: f.fetchPage })).toMatchObject({ refused: `feed_contract:${field}` })
         }
@@ -130,9 +131,9 @@ medusaIntegrationTestRunner({
         expect((await biz(A)).feed_cursor).toBe("c0")
         const gov: any = c().resolve(AGENT_GOVERNANCE_MODULE)
         const audits = await gov.listAuditLogs({ capability: ERP_FEED_CAPABILITY, tenant_id: A }, { take: 50 })
-        expect(audits.length).toBe(7)
+        expect(audits.length).toBe(9)
         // Ids and reasons only, never the document content.
-        expect(JSON.stringify(audits)).not.toMatch(/grand_total|blob/)
+        expect(JSON.stringify(audits)).not.toMatch(/"total"|blob/)
         // The next good pull from the kept cursor succeeds and clears the error.
         const ok = feed({ c0: { kind: "ok", events: [ev(A, 1)], next: "c1", has_more: false } })
         expect(await pullErpFeed(c(), A, { env: ON, config: CFG, fetchPage: ok.fetchPage })).toMatchObject({ applied: 1 })
@@ -157,7 +158,8 @@ medusaIntegrationTestRunner({
         // A late replay of the issue after the cancellation is a duplicate, never re-applied.
         await erp().updateErpBusinesses({ id: (await biz(A)).id, feed_cursor: null })
         expect(await pullErpFeed(c(), A, { env: ON, config: CFG, fetchPage: f.fetchPage })).toMatchObject({ applied: 0, duplicate: 2 })
-        for (const [bad, field] of [[{ data: { total: 1 } }, "cancels_event_id"], [{ entity_version: 1 }, "entity_version"]] as const) {
+        for (const [bad, field] of [[{ data: { total: 1 } }, "cancels_event_id"], [{ entity_version: 1 }, "entity_version"],
+          [{ data: { total: 1, cancels_event_id: "erp:invoice:ACC-SINV-11:v1" } }, "cancels_event_id"]] as const) {
           const g = feed({ c1: { kind: "ok", events: [{ ...cancel, event_id: "erp:invoice:ACC-SINV-12:v2", ...bad }], next: "c2", has_more: false } })
           expect(await pullErpFeed(c(), A, { env: ON, config: CFG, fetchPage: g.fetchPage })).toMatchObject({ refused: `feed_contract:${field}` })
         }
@@ -193,9 +195,17 @@ medusaIntegrationTestRunner({
         expect(await biz(A)).toMatchObject({ feed_reconcile_status: "mismatch" })
         expect((await erpFeedStatus(c(), A)).reconcile).toMatchObject({ rows: { matched: 2, mismatch: 1, erp_missing: 1 }, totals: "mismatch" })
         const gov: any = c().resolve(AGENT_GOVERNANCE_MODULE)
-        const audits = await gov.listAuditLogs({ capability: ERP_FEED_CAPABILITY, tenant_id: A }, { take: 50 })
-        expect(JSON.stringify(audits)).toMatch(/inbound_reconcile_disagreement/)
+        const disagreements = async () => (await gov.listAuditLogs({ capability: ERP_FEED_CAPABILITY, tenant_id: A }, { take: 50 })).filter((a: any) => a.error === "inbound_reconcile_disagreement")
+        const audits = await disagreements()
+        expect(audits.length).toBe(2)
+        // The same disagreement on the next pass is not audited again.
+        await reconcileInbound(c(), A, { env: ON, config: CFG, reconcile: result({ invoice: { published: 2, published_amount: 14, cancelled: 1, cancelled_amount: 10 } }) })
+        expect(await disagreements()).toHaveLength(2)
         expect(JSON.stringify(audits)).not.toMatch(/"total"|4\.25/)
+        // Fewer in Core right after a pull that reached the end of the feed: events Core cannot reach, a mismatch.
+        const r4 = await reconcileInbound(c(), A, { env: ON, config: CFG, caughtUp: true, reconcile: result({ invoice: { published: 4, published_amount: 22.25, cancelled: 1, cancelled_amount: 10 } }) })
+        expect(r4.totals).toBe("mismatch")
+        expect(await reconcileInbound(c(), A, { env: ON, config: CFG, reconcile: result({ invoice: { published: 4, published_amount: 22.25, cancelled: 1, cancelled_amount: 10 } }) })).toMatchObject({ totals: "behind" })
         // Equal totals: matched. Gated like the pull: never for a real business.
         expect((await reconcileInbound(c(), A, { env: ON, config: CFG, reconcile: result({ invoice: { published: 3, published_amount: 17.25, cancelled: 1, cancelled_amount: 10 } }) })).totals).toBe("matched")
         expect(await reconcileInbound(c(), t.REAL.id, { env: ON, config: CFG, reconcile: result({}) })).toMatchObject({ skipped: "not_test_business" })
