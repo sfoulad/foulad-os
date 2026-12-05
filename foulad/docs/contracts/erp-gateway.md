@@ -1,0 +1,112 @@
+# ERP gateway contract (Core side)
+
+Mirrors sfoulad/sedra-erp as published in its open PRs #9 (foundation: signed endpoint, business binding, actor
+attribution), #10 (provisioner, merchant profile, customer and product sync, reconcile), #11 (credit notes, refunds,
+deposits) and #12 (PSP clearing, `payout.settled`, `chargeback.opened`), read on 2026-12-04 (#12 head d7a0ee7). The ERP
+repository is authoritative; this page records what Core sends. Decision: ADR 0021. Everything here is behind
+`SEDRA_ERP_SYNC` and limited to businesses with `settings.test_business === true`. Real merchant financial activation is
+not approved.
+
+## Transport
+
+- Private network only (`SEDRA_ERP_GATEWAY_URL`). Core never calls ERPNext and exposes no ERP endpoint; ERP capabilities
+  stay in the MCP gateway (`accounting.sync_status`, `accounting.retry_failed` with approval).
+- Paths: `POST /v1/provision`, `GET /v1/provision_status`, `POST /api/method/sedra_erp.api.apply_event`,
+  `GET /api/method/sedra_erp.api.status`, `POST /api/method/sedra_erp.api.reconcile`, `GET /api/method/ping` (public).
+- Redirects are never followed. Body at most 256 KiB for events (1 MiB for provisioning).
+
+## Signed headers
+
+| Header | Value |
+| --- | --- |
+| `X-Sedra-Key-Id` | `SEDRA_ERP_KEY_ID` |
+| `X-Sedra-Timestamp` | Unix seconds (window 120 s) |
+| `X-Sedra-Nonce` | 32 hex characters, fresh for every attempt |
+| `X-Sedra-Business` | `"sb"` + 30 hex of sha256(tenant id), stored once per tenant |
+| `X-Sedra-Signature` | hex HMAC-SHA256(`SEDRA_ERP_SIGNING_SECRET`, `METHOD\nPATH\nBUSINESS\nTIMESTAMP\nNONCE\nsha256hex(body)`) |
+
+`X-Sedra-Request-Id` is sent unsigned for tracing. `erp-client.unit.spec.ts` reproduces the Python signing byte for byte.
+
+## apply_event envelope (PR #9)
+
+```json
+{ "event": { "type": "order.invoiced", "event_id": "ord_<order id>:invoiced", "...": "..." },
+  "actor": { "user_id": "<sedra user id | system>", "role": "<owner|manager|staff|ai|system>" },
+  "correlation_id": "<request id, else the event id>" }
+```
+
+- The originating Sedra user goes in `actor` and is kept in the ERP audit trail. Core's outbox keeps the same actor.
+- Idempotency: ERP keys on `event_id`. A retry is a new signed request (new nonce) with the same body. A replay answers
+  `duplicate: true` and counts as applied.
+- Core's own figures (`core`) are kept in `foulad_erp_outbox.meta` and are never sent.
+
+## Responses and Core's handling
+
+Frappe wraps the answer: `{"message": {"ok": true, "document": "<name>", "duplicate": false}}`.
+
+| Answer | Core |
+| --- | --- |
+| 200 with `ok` and a document | applied, document stored, `duplicate` recorded |
+| network error, timeout, 408, 425, 429, 500, 502, 503 | retried with exponential backoff |
+| 401 | retried (clock or key rotation) |
+| 403, 422, other 4xx | dead letter, reason `http_<status>:<word>` (no ERP text is stored), audited as `accounting.erp_delivery` |
+| 404 without the gateway body (site not created) | waits |
+
+Before any call Core mirrors ERP's validator (`erpContractViolation`); an event ERP would refuse with 422 is kept as a
+dead letter `contract:<field>`. `fixtures/erp-contract-events.json` holds one event per type validated with ERP's own
+`events.py` (PR #12 head).
+
+## Provisioning (PR #10)
+
+`requested` -> `POST /v1/provision {profile}` -> `GET /v1/provision_status` (`requested`, `db_ready`, `registered`,
+`configured`, `active`) -> `sedra_erp.api.status` must report the same business id -> `ready`, then master data is
+seeded. One step per business per job pass; failures back off (60 s doubling to 30 min) and after 8 failures the business
+is `failed` until `accounting.retry_failed` asks again. Trigger: the first financial fact of a test business, or
+`settings.erp_profile.auto_provision` on a test business. A profile without commercial registration number or city is
+not sent (`profile_incomplete:<fields>` in `accounting.sync_status`); a test business supplies them in
+`settings.erp_profile`. Only Bahrain and BHD. No delivery happens before `ready`.
+
+## Events: Core source to ERP
+
+| ERP event | `event_id` | Core source and mapping |
+| --- | --- | --- |
+| `profile.updated` | `prof_<erp biz>:v<n>` (first v2) | business profile, VAT registration, tenant; change detected by content hash |
+| `product.upserted` | `prd_<variant id>:v<n>` | one item per variant: sku, names, uom, `tax_class`, category, `is_stock_item` from `manage_inventory` |
+| `product.upserted` (delivery) | `prd_delivery:v<n>` | service item `SEDRA-DELIVERY` for shipping charges |
+| `customer.upserted` | `cus_<customer id>:v<n>` | name, type, VAT number, default billing address; never email or phone |
+| `order.invoiced` | `ord_<order id>:invoiced` | order placed or completed; lines at net unit price, rounding residue as a second line of the same sku, shipping as a delivery line; depends on customer and item events |
+| `payment.captured` | `pay_<payment id>:captured` | captured payment of an order; depends on the invoice; provider from the payment provider (cash, bank_transfer, other for offline) |
+| `deposit.received` | `pay_<payment id>:deposit` | captured payment collection of a booking (no invoice needed) |
+| `order.cancelled` | `ord_<order id>:cancelled` | `order.canceled`; credit note; depends on the invoice |
+| `order.returned` | `ret_<return id>:returned` | `order.return_received`; credit note for received lines |
+| `payment.refunded` | `ref_<refund id>:refunded` | one per refund row, delayed 90 s; waits for open credit notes of the order so VAT is reversed first |
+| `payout.settled` | `psp_<provider>_<ref>:settled` | builder ready; Core has no PSP settlement source yet, nothing is emitted |
+| `chargeback.opened` | `cb_<id>:opened` | builder ready; Core has no chargeback source yet, nothing is emitted |
+
+Bahrain VAT is taken from Core's tax lines (net prices, never recomputed); Core's expected invoice total is in `meta`.
+Delivery order is enforced in SQL (`depends_on` must be applied). A dead-lettered invoice keeps its payment waiting and
+visible in `accounting.sync_status` (`blocked_by_dead_letter`).
+
+## Durability and catch-up
+
+Outbox row first (unique deterministic `event_id`), then delivery with retry. The `sedra-erp-sweep` job (every 10 min)
+re-enqueues invoices, captures, refunds and cancellations of the last 14 days that have no outbox row because the
+subscriber failed, requests ledgers for opted-in test businesses and repeats master data seeding. It then calls
+`sedra_erp.api.reconcile` (at most 500 event ids): matching amounts (within rounding) are recorded, documents ERP lacks
+are re-enqueued, a mismatch is audited. No fact is lost silently and none is duplicated.
+
+## Closed by the published contract
+
+Envelope and endpoint (old 1, 2), provisioning trigger and state reporting (3), item mapping and who creates items (5,
+master data events), actor attribution (10), rounding (7: residue line), shipping, refunds, cancellations, deposits (8),
+retry model and nonce (11).
+
+## Still open for the ERP side
+
+1. Unregistered businesses: the adapter applies the 10% VAT template; how should an invoice of a business with no VAT
+   registration be posted (PR #9/#10)?
+2. `payout.settled` and `chargeback.opened`: which Core data is the source (PSP settlement report rows, provider
+   dispute webhooks)? Core has neither stored yet (PR #12).
+3. Marketplace orders: are vendor allocations posted, and to which ledger (PR #10)?
+4. `psp_fee` on `payment.captured`: Core holds no provider fee; confirm it stays optional (PR #12).
+5. 401 is retried by Core; confirm a signature failure is never permanent (PR #9).
