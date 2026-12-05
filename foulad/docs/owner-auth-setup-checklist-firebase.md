@@ -248,5 +248,12 @@ With `SEDRA_PHONE_PRODUCTION` still unset:
 3. Check `GET /admin/sedra/shopper-phone` (availability `production`, limits, usage) and
    `GET /sedra/customer/auth/providers` (`"phone":true`).
 
+A platform administrator signed in to the Sedra app with any method (for example Google), without a Medusa admin
+password, uses the same two routes on the app API with the app session's bearer token:
+`GET https://api.sedra.one/sedra/app/admin/shopper-phone` and `POST https://api.sedra.one/sedra/app/admin/shopper-phone/settings`
+(same body, same checks, revision and audit). A change needs a recent sign-in: a session started in the last
+10 minutes, or `"reauth"` with a fresh token from one of the account's own sign-in methods; otherwise 403
+`recent_auth_required`.
+
 To stop at any time, `POST /admin/sedra/shopper-phone/settings` with `{"settings":{"sms_enabled":false},"reason":"..."}`.
 It applies to the next send on every instance, and the providers endpoint reports phone off within 30 seconds.
