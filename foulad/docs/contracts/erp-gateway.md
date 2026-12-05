@@ -11,7 +11,7 @@ not approved.
 
 - Private network only (`SEDRA_ERP_GATEWAY_URL`). Core never calls ERPNext and exposes no ERP endpoint; ERP capabilities
   stay in the MCP gateway (`accounting.sync_status`, `accounting.retry_failed` with approval).
-- Paths: `POST /v1/provision`, `GET /v1/provision_status`, `POST /api/method/sedra_erp.api.apply_event`,
+- Paths: `POST /v1/provision`, `POST /api/method/sedra_erp.api.feed_events`, `GET /v1/provision_status`, `POST /api/method/sedra_erp.api.apply_event`,
   `GET /api/method/sedra_erp.api.status`, `POST /api/method/sedra_erp.api.reconcile`, `GET /api/method/ping` (public).
 - Redirects are never followed. Body at most 256 KiB for events (1 MiB for provisioning).
 
@@ -96,6 +96,18 @@ once it can be built, and `retry_failed` reports the ones that still cannot as `
 them. Customer names are cut to 140 characters. `SEDRA_ERP_GATEWAY_URL` must be https with no path or credentials (plain
 http only for loopback, private-network IPs or a Railway private host `*.railway.internal`, which is how the
 production gateway is reached, e.g. `http://sedra-erp-gateway.railway.internal:8080`); otherwise the gateway counts as not configured.
+
+## Feed: ERP to Core
+
+`POST /api/method/sedra_erp.api.feed_events` `{after?, limit: 100}` -> `{ok, events, next, has_more}`, signed like every
+other call, called by the `sedra-erp-sweep` job for every `ready` test business (at most 10 pages a pass). Events
+(`invoice.issued`, `credit_note.issued`, `depreciation.posted`) are stored read-only in `foulad_erp_inbound`.
+- Rows are unique by `event_id`, and the cursor is stored in the same transaction as its page.
+- An event whose entity version is not newer than one Core holds is `ignored_stale`.
+- A page with a foreign `business_id`, a non-`erp` origin, an unknown type, a missing field or `data` over 64 KiB is
+  refused whole, and its cursor is kept.
+- Reason codes: `feed_contract:<field>`, `feed_http_<status>`, `feed_feed_malformed`.
+- Status: `accounting.sync_status.inbound`. Decision: ADR 0021 addendum.
 
 ## Durability and catch-up
 
