@@ -295,6 +295,8 @@ export async function decideApproval(
   const decided = { decided_by: approver.id, decided_at: new Date() }
   if (decision === "reject") {
     const why = typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 500) : null
+    const onReject = getCapability(apr.capability)?.onReject
+    if (onReject) await onReject(container, approver, apr.input, why)
     await gov.updateApprovalRequests({ id: apr.id, status: "rejected", ...decided, ...(why ? { result: { decision_reason: why } } : {}) })
     await resolved()
     await audit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision, ...(why ? { reason: why } : {}) } })

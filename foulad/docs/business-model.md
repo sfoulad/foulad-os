@@ -40,6 +40,7 @@ A business can hold any combination of these roles:
 
 1. Apply: the owner, or a platform admin on the owner's behalf, calls `POST /sedra/app/businesses/{merchant}/marketplace/participations {marketplace}`.
 2. Decide: the operator, or a platform admin, calls `POST /sedra/app/businesses/{marketplace}/marketplace/operator/participants/{id}/decide {approve, commission_rate}`.
+   Every application is also filed as an approval request on the marketplace (capability `marketplace.participants.approve`, valid 30 days), so it appears in the operator's and platform admins' Approvals list. Approving it admits the business at its commission rate, as the approving person. Rejecting it rejects the application. Deciding or withdrawing the application by another path closes the request.
 3. List items: `POST /sedra/app/businesses/{merchant}/marketplace/listings {participation_id, kind, item_id}` creates a listing with status `pending_review`. The operator then moderates it, which publishes or rejects it.
 4. Unpublish: `POST /sedra/app/businesses/{merchant}/marketplace/listings/{id}/unpublish`. To leave the marketplace, withdraw the participation.
 

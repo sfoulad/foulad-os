@@ -10,6 +10,9 @@ import { TenantScope, vendorOfProduct } from "./scope"
 import { activeModules, entitlementsOf } from "./business-modules"
 import { resolveTenant } from "./pipeline"
 import { isTestBusiness } from "./test-business"
+import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import { resolveNotificationActions } from "./notification-meta"
+import { approvalPresentation } from "./approval-kinds"
 
 /**
  * Marketplace participation: an independent business sells selected products and services in a marketplace
@@ -52,7 +55,70 @@ export async function applyToMarketplace(c: C, actor: Actor, merchantTenantId: s
   const row = existing
     ? await svc.updateMarketplaceParticipations({ id: existing.id, status: "pending", note: note ?? null, requested_by: `${actor.type}:${actor.id}`, decided_by: null, decided_at: null })
     : await svc.createMarketplaceParticipations({ marketplace_tenant_id: mkt.id, merchant_tenant_id: merchantTenantId, status: "pending", note: note ?? null, requested_by: `${actor.type}:${actor.id}` })
+  // The application also waits in the operator's Approvals list; it never blocks the application itself.
+  try {
+    await fileParticipationApproval(c, row)
+  } catch (e: any) {
+    c.resolve("logger")?.warn?.(`marketplace application approval for ${row.id} not filed: ${e?.message ?? e}`)
+  }
   return row
+}
+
+/* ---------------- Applications in the Approvals list ---------------- */
+
+/** The capability an application's approval request runs (capabilities/marketplace.ts). */
+export const PARTICIPATION_APPROVAL_CAPABILITY = "marketplace.participants.approve"
+/** An application waits longer than an AI proposal (24 h): operators review new businesses on their own schedule. */
+export const PARTICIPATION_APPROVAL_TTL_MS = 30 * 864e5
+
+/** Pending approval requests for this application (normally zero or one). */
+export async function openParticipationApprovals(c: C, p: { id: string; marketplace_tenant_id: string }) {
+  const rows = await c.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ tenant_id: p.marketplace_tenant_id, capability: PARTICIPATION_APPROVAL_CAPABILITY, status: "pending" }, { take: 500 })
+  return (rows as any[]).filter((r) => r.input?.participation_id === p.id && new Date(r.expires_at).getTime() > Date.now())
+}
+
+/**
+ * Files a pending application as an approval request on the marketplace, so it appears in the operator's (and a
+ * platform administrator's) Approvals list. Approving it admits the business (decideParticipation, as the approving
+ * person); rejecting it rejects the application. Idempotent: an application with an open request gets no second one.
+ */
+export async function fileParticipationApproval(c: C, p: any) {
+  if (p.status !== "pending") return null
+  const [open] = await openParticipationApprovals(c, p)
+  if (open) return open
+  const [merchant] = await c.resolve(TENANT_MODULE).listTenants({ id: p.merchant_tenant_id }, { take: 1 })
+  const [type, ...rest] = String(p.requested_by ?? "user:unknown").split(":")
+  const apr = await c.resolve(AGENT_GOVERNANCE_MODULE).createApprovalRequests({
+    tenant_id: p.marketplace_tenant_id,
+    vendor_id: null,
+    capability: PARTICIPATION_APPROVAL_CAPABILITY,
+    input: { participation_id: p.id },
+    preview: { participation_id: p.id, business: merchant ? { id: merchant.id, handle: merchant.handle, name: merchant.name } : null, note: p.note ?? null, commission_rate: p.commission_rate ?? 10, applied_at: p.updated_at ?? p.created_at ?? null },
+    reason: `${merchant?.name ?? "A business"} applied to sell in this marketplace`,
+    requested_by_type: type || "user",
+    requested_by_id: rest.join(":") || "unknown",
+    expires_at: new Date(Date.now() + PARTICIPATION_APPROVAL_TTL_MS),
+  })
+  try {
+    await c.resolve(Modules.EVENT_BUS).emit({ name: "foulad.approval.created", data: { id: apr.id, tenant_id: p.marketplace_tenant_id, vendor_id: null, capability: PARTICIPATION_APPROVAL_CAPABILITY, ...approvalPresentation({ capability: PARTICIPATION_APPROVAL_CAPABILITY, tenant_id: p.marketplace_tenant_id, input: apr.input }) } })
+  } catch {
+    /* notification is best-effort */
+  }
+  return apr
+}
+
+/** Closes open approval requests once the application was decided or withdrawn some other way. */
+export async function closeParticipationApprovals(c: C, p: { id: string; marketplace_tenant_id: string }, reason: string) {
+  const open = await openParticipationApprovals(c, p)
+  if (!open.length) return 0
+  const gov = c.resolve(AGENT_GOVERNANCE_MODULE)
+  for (const r of open) await gov.updateApprovalRequests({ id: r.id, status: "expired", result: { closed_reason: reason } })
+  try {
+    await resolveNotificationActions(c, open.map((r) => `approval:${r.id}`))
+  } catch {
+    /* best-effort */
+  }
+  return open.length
 }
 
 export async function decideParticipation(c: C, actor: Actor, participationId: string, d: { approve: boolean; commission_rate?: number; note?: string }) {
@@ -62,7 +128,11 @@ export async function decideParticipation(c: C, actor: Actor, participationId: s
   if (!isOperator(actor, p.marketplace_tenant_id)) throw new FouladError("tenant_forbidden", "Only the marketplace operator can decide")
   if (p.status !== "pending") throw new FouladError("conflict", `Participation is ${p.status}`)
   const decided = { decided_by: `${actor.type}:${actor.id}`, decided_at: new Date(), note: d.note ?? p.note }
-  if (!d.approve) return svc.updateMarketplaceParticipations({ id: p.id, status: "rejected", ...decided })
+  if (!d.approve) {
+    const rejected = await svc.updateMarketplaceParticipations({ id: p.id, status: "rejected", ...decided })
+    await closeParticipationApprovals(c, p, "participation_rejected")
+    return rejected
+  }
   const merchant = await c.resolve(TENANT_MODULE).retrieveTenant(p.merchant_tenant_id)
   // Checked again at approval: either side may have been marked a test business since the application.
   const marketplace = await c.resolve(TENANT_MODULE).retrieveTenant(p.marketplace_tenant_id)
@@ -83,6 +153,7 @@ export async function decideParticipation(c: C, actor: Actor, participationId: s
     await linkSalesChannelsToStockLocationWorkflow(c).run({ input: { id: loc, add: [channel] } })
   }
   const approved = await svc.updateMarketplaceParticipations({ id: p.id, status: "approved", vendor_id: vendorId, commission_rate: rate, ...decided })
+  await closeParticipationApprovals(c, p, "participation_approved")
   // Approval lists the business's published products on its own; a failure here never undoes the approval
   // (the product subscriber and the next product change pick up whatever was missed).
   try {
@@ -102,6 +173,7 @@ export async function setParticipationStatus(c: C, actor: Actor, participationId
   // The status changes first, so automatic listing (product events fired by the unpublishing below) never sees an
   // approved participation while its listings are being taken down.
   const updated = await svc.updateMarketplaceParticipations({ id: p.id, status, decided_by: `${actor.type}:${actor.id}`, decided_at: new Date() })
+  if (p.status === "pending") await closeParticipationApprovals(c, p, `participation_${status}`)
   // Unpublish everything; records (listings, past order shares) stay.
   const listings = await svc.listMarketplaceListings({ participation_id: p.id, status: "published" }, { take: 5000 })
   for (const l of listings) await unpublishEffects(c, l)
