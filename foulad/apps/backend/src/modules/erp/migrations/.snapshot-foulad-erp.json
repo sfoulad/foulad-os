@@ -616,15 +616,6 @@
       "schema": "public",
       "indexes": [
         {
-          "keyName": "IDX_foulad_erp_inbound_event_id_unique",
-          "columnNames": [],
-          "composite": false,
-          "constraint": false,
-          "primary": false,
-          "unique": false,
-          "expression": "CREATE UNIQUE INDEX IF NOT EXISTS \"IDX_foulad_erp_inbound_event_id_unique\" ON \"foulad_erp_inbound\" (\"event_id\") WHERE deleted_at IS NULL"
-        },
-        {
           "keyName": "IDX_foulad_erp_inbound_tenant_id",
           "columnNames": [],
           "composite": false,
@@ -641,6 +632,15 @@
           "primary": false,
           "unique": false,
           "expression": "CREATE INDEX IF NOT EXISTS \"IDX_foulad_erp_inbound_deleted_at\" ON \"foulad_erp_inbound\" (\"deleted_at\") WHERE deleted_at IS NULL"
+        },
+        {
+          "keyName": "IDX_foulad_erp_inbound_tenant_event_unique",
+          "columnNames": [],
+          "composite": false,
+          "constraint": false,
+          "primary": false,
+          "unique": false,
+          "expression": "CREATE UNIQUE INDEX IF NOT EXISTS \"IDX_foulad_erp_inbound_tenant_event_unique\" ON \"foulad_erp_inbound\" (\"tenant_id\", \"event_id\") WHERE deleted_at IS NULL"
         },
         {
           "keyName": "IDX_foulad_erp_inbound_entity",

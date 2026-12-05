@@ -67,7 +67,7 @@ published contract (sedra-internal-contracts `contracts/erp-core-v1.md`, "ERP-to
 - **What flows.** Only `invoice.issued`, `credit_note.issued` (documents raised in ERPNext itself) and
   `depreciation.posted`. Core never takes stock, prices, catalogue, customers, orders or payments from the ERP.
   Documents that came from a Core event are not published by the ERP, so there is no loop.
-- **Storage.** Events are kept read-only in `foulad_erp_inbound`, keyed by the ERP `event_id`. A replay adds nothing. An
+- **Storage.** Events are kept read-only in `foulad_erp_inbound`, keyed by business and ERP `event_id`, never by the id alone, because each ERP site names its own documents. A replay adds nothing. An
   entity version that is not newer than one Core holds is kept as `ignored_stale` and is never applied.
 - **Fail closed.** One event with another business's id, an unknown type or a contract violation (including `data`
   over 64 KiB) refuses the whole page. Nothing from that page is stored, the cursor stays, and the refusal is audited

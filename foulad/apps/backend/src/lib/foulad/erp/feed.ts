@@ -12,7 +12,8 @@ import { erpEligible, erpSyncEnabled } from "./outbox"
  * - Behind SEDRA_ERP_SYNC, for test businesses whose ledger is `ready` only (the same gate as the outbox).
  * - Business-bound. Every event must carry the business id Core signed the request with; one foreign or malformed event
  *   refuses the whole page, nothing of it is stored and the cursor stays where it was (fail closed, audited).
- * - Exactly once. Rows are keyed by the ERP `event_id`; a replayed page adds nothing. An event whose entity version is
+ * - Exactly once. Rows are keyed by (business, ERP `event_id`), never by the id alone: each ERP site names its own
+ *   documents, so two businesses can send the same id; a replayed page adds nothing. An event whose entity version is
  *   not newer than one Core holds is kept as `ignored_stale` and never applied.
  * - Durable checkpoint. The page's rows and the new cursor are written in one transaction, so a crash replays the page.
  * - Ownership. Only ERP-owned accounting documents arrive here (invoices and credit notes raised in ERPNext,
@@ -51,7 +52,7 @@ async function auditFeed(c: any, tenantId: string, status: "failed" | "succeeded
       input_redacted: input, result_summary: result, error, duration_ms: 0,
     })
   } catch {
-    c.resolve?.("logger")?.warn?.(`[erp] could not audit feed pull for ${tenantId}`)
+    try { c.resolve?.("logger")?.warn?.(`[erp] could not audit feed pull for ${tenantId}`) } catch { /* logging never fails a pull */ }
   }
 }
 
@@ -64,7 +65,7 @@ export async function applyFeedPage(c: any, biz: { id: string; tenant_id: string
   const out: ApplySummary = { applied: 0, ignored_stale: 0, duplicate: 0 }
   await pg(c).transaction(async (trx: any) => {
     for (const e of events) {
-      const { rows: seen } = await trx.raw(`select 1 from foulad_erp_inbound where event_id = ? limit 1`, [e.event_id])
+      const { rows: seen } = await trx.raw(`select 1 from foulad_erp_inbound where tenant_id = ? and event_id = ? and deleted_at is null limit 1`, [biz.tenant_id, e.event_id])
       if (seen.length) { out.duplicate += 1; continue }
       const { rows: held } = await trx.raw(
         `select max(entity_version)::int as v from foulad_erp_inbound
@@ -74,7 +75,7 @@ export async function applyFeedPage(c: any, biz: { id: string; tenant_id: string
       const r = await trx.raw(
         `insert into foulad_erp_inbound (id, event_id, tenant_id, erp_business_id, type, entity_type, entity_id, entity_version,
                 correlation_id, causation_id, erp_actor_id, erp_timestamp, data, status, created_at, updated_at)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?) on conflict (event_id) where deleted_at is null do nothing`,
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?) on conflict (tenant_id, event_id) where deleted_at is null do nothing`,
         [generateEntityId(undefined, "erpi"), e.event_id, biz.tenant_id, biz.erp_business_id, e.type, e.entity_type, e.entity_id, e.entity_version,
           e.correlation_id ?? null, e.causation_id ?? null, e.actor_id ?? null, new Date(e.timestamp), JSON.stringify(e.data), stale ? "ignored_stale" : "applied", now, now])
       if (!Number(r?.rowCount ?? 1)) { out.duplicate += 1; continue }
@@ -142,7 +143,7 @@ export async function pullErpFeeds(c: any, opts: Parameters<typeof pullErpFeed>[
       if (r.refused) refused += 1
     } catch {
       refused += 1
-      c.resolve?.("logger")?.warn?.(`[erp] feed pull failed for ${b.erp_business_id}`)
+      try { c.resolve?.("logger")?.warn?.(`[erp] feed pull failed for ${b.erp_business_id}`) } catch { /* logging never fails a pull */ }
     }
   }
   return { businesses: businesses.length, applied, refused }

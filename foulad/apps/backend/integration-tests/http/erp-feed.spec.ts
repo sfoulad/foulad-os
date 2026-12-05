@@ -89,6 +89,21 @@ medusaIntegrationTestRunner({
         expect(status.inbound).toMatchObject({ applied: 3, ignored_stale: 0, by_type: { "invoice.issued": 2, "credit_note.issued": 1 }, last_error_reason: null })
       })
 
+      it("two businesses with the same ERP document name each keep their own document (ids are per site)", async () => {
+        // Each business is its own ERPNext site with its own naming series: the same event id is a different document.
+        const a = feed({ START: { kind: "ok", events: [ev(t.A.id, 1)], next: "a1", has_more: false } })
+        const b = feed({ START: { kind: "ok", events: [ev(t.B.id, 1, { data: { document: "ACC-SINV-1", grand_total: 9.25, currency: "BHD" } })], next: "b1", has_more: false } })
+        expect(await pullErpFeed(c(), t.A.id, { env: ON, config: CFG, fetchPage: a.fetchPage })).toMatchObject({ applied: 1, duplicate: 0 })
+        expect(await pullErpFeed(c(), t.B.id, { env: ON, config: CFG, fetchPage: b.fetchPage })).toMatchObject({ applied: 1, duplicate: 0 })
+        const [ra] = await inbound(t.A.id)
+        const [rb] = await inbound(t.B.id)
+        expect([ra.event_id, rb.event_id]).toEqual(["erp:invoice:ACC-SINV-1:v1", "erp:invoice:ACC-SINV-1:v1"])
+        expect([ra.data.grand_total, rb.data.grand_total]).toEqual([5.5, 9.25])
+        expect([ra.erp_business_id, rb.erp_business_id]).toEqual([erpBusinessId(t.A.id), erpBusinessId(t.B.id)])
+        // A replay in either business is still deduplicated within that business.
+        expect(await pullErpFeed(c(), t.B.id, { env: ON, config: CFG, fetchPage: async () => ({ kind: "ok", events: [ev(t.B.id, 1)], next: "b2", has_more: false }) })).toMatchObject({ applied: 0, duplicate: 1 })
+      })
+
       it("an entity version Core already holds is kept as ignored_stale, never applied", async () => {
         const A = t.A.id
         const v2 = ev(A, 7, { event_id: "erp:invoice:ACC-SINV-7:v2", entity_version: 2 })

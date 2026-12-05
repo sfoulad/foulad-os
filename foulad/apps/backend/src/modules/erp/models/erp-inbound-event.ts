@@ -2,18 +2,19 @@ import { model } from "@medusajs/framework/utils"
 
 /**
  * ERP to Core event journal (contract erp-core-v1, "ERP-to-Core event feed"). Core pulls the feed through the private,
- * signed gateway; the ERP never calls Core. One row per ERP `event_id` (`erp:<kind>:<document>:v1`, never changes), so a
+ * signed gateway; the ERP never calls Core. One row per business and ERP `event_id` (`erp:<kind>:<document>:v1`, never changes), so a
  * replayed page never adds a row.
  *
  * Status: applied (newer than anything Core holds for that entity) | ignored_stale (an entity version Core already holds
  * or has passed; kept for the trail, contract rule "ignore"). ERP owns these documents: Core stores them read-only and
  * never edits them; corrections arrive as a newer version. `data` is the ERP document summary (may hold a customer's
- * display name), so it is never logged.
+ * display name), so it is never logged. Rows are unique by (tenant_id, event_id): ERP event ids are per site.
  */
 export const ErpInboundEvent = model
   .define("foulad_erp_inbound", {
     id: model.id({ prefix: "erpi" }).primaryKey(),
-    event_id: model.text().unique(),
+    /** Unique per business, never globally: each ERP site names its own documents, so two businesses can share an id. */
+    event_id: model.text(),
     tenant_id: model.text().index(),
     erp_business_id: model.text(),
     type: model.enum(["invoice.issued", "credit_note.issued", "depreciation.posted"]),
@@ -27,4 +28,7 @@ export const ErpInboundEvent = model
     data: model.json(),
     status: model.enum(["applied", "ignored_stale"]).default("applied"),
   })
-  .indexes([{ name: "IDX_foulad_erp_inbound_entity", on: ["tenant_id", "entity_type", "entity_id"], where: "deleted_at IS NULL" }])
+  .indexes([
+    { name: "IDX_foulad_erp_inbound_tenant_event_unique", on: ["tenant_id", "event_id"], unique: true, where: "deleted_at IS NULL" },
+    { name: "IDX_foulad_erp_inbound_entity", on: ["tenant_id", "entity_type", "entity_id"], where: "deleted_at IS NULL" },
+  ])

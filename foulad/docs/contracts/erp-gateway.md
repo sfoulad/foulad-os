@@ -102,7 +102,7 @@ production gateway is reached, e.g. `http://sedra-erp-gateway.railway.internal:8
 `POST /api/method/sedra_erp.api.feed_events` `{after?, limit: 100}` -> `{ok, events, next, has_more}`, signed like every
 other call, called by the `sedra-erp-sweep` job for every `ready` test business (at most 10 pages a pass). Events
 (`invoice.issued`, `credit_note.issued`, `depreciation.posted`) are stored read-only in `foulad_erp_inbound`.
-- Rows are unique by `event_id`, and the cursor is stored in the same transaction as its page.
+- Rows are unique by business and `event_id`, never by `event_id` alone, because each ERP site names its own documents; and the cursor is stored in the same transaction as its page.
 - An event whose entity version is not newer than one Core holds is `ignored_stale`.
 - A page with a foreign `business_id`, a non-`erp` origin, an unknown type, a missing field or `data` over 64 KiB is
   refused whole, and its cursor is kept.
