@@ -6,6 +6,7 @@ import { featureEnabled } from "../feature-flags"
 import { applyEvent, erpGatewayConfig, wireActor, wireCorrelation, type ErpGatewayConfig, type ErpOutcome, type ErpWireActor } from "./client"
 import { ensureErpBusiness, erpBusinessOf, safeReason } from "./business"
 import { erpContractViolation, type ErpEventType } from "./events"
+import { erpFeedStatus } from "./feed"
 
 /**
  * Durable Core to ERP financial event outbox (ADR 0021).
@@ -305,6 +306,7 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
     },
     outbox: { ...counts, dead_letter: counts.failed_permanent, blocked_by_dead_letter: blocked[0]?.n ?? 0, oldest_open_at: oldest },
     reconcile,
+    inbound: await erpFeedStatus(c, tenantId),
     last_error: last ? { reason: last.last_error_reason, event_id: last.event_id, type: last.type, status: last.status, at: last.updated_at } : null,
   }
 }

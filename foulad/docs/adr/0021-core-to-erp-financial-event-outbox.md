@@ -57,3 +57,23 @@ sides. Known gaps, for later phases: a Core-side failure between the commerce ev
 retry exhausted) is not yet swept up by a reconciliation pass; refunds, cancellations (credit notes), shipping lines,
 booking payments and offline payment records are not emitted; the `company` argument is sent as null until the ERP
 side reports it. Contract: `docs/contracts/erp-gateway.md`.
+
+## Addendum 2026-12-05: ERP to Core feed (protected two-way synchronization)
+
+Synchronization in the other direction is a pull of ERP-owned documents, not a free two-way sync. This follows the
+published contract (sedra-internal-contracts `contracts/erp-core-v1.md`, "ERP-to-Core event feed").
+- **Transport.** The `sedra-erp-sweep` job calls `POST sedra_erp.api.feed_events` through the same private, signed
+  gateway. The ERP never calls Core, and Core exposes no endpoint for it.
+- **What flows.** Only `invoice.issued`, `credit_note.issued` (documents raised in ERPNext itself) and
+  `depreciation.posted`. Core never takes stock, prices, catalogue, customers, orders or payments from the ERP.
+  Documents that came from a Core event are not published by the ERP, so there is no loop.
+- **Storage.** Events are kept read-only in `foulad_erp_inbound`, keyed by business and ERP `event_id`, never by the id alone, because each ERP site names its own documents. A replay adds nothing. An
+  entity version that is not newer than one Core holds is kept as `ignored_stale` and is never applied.
+- **Fail closed.** One event with another business's id, an unknown type or a contract violation (including `data`
+  over 64 KiB) refuses the whole page. Nothing from that page is stored, the cursor stays, and the refusal is audited
+  (`accounting.erp_feed`, ids and reason codes only).
+- **Checkpoint.** A page's rows and its cursor (`foulad_erp_business.feed_cursor`) are written in one transaction, so a
+  crash replays the page.
+- **Gates.** The same gates as the outbox: `SEDRA_ERP_SYNC`, test businesses only, and a ledger in state `ready`.
+- **Visibility.** `accounting.sync_status` reports the inbound side under `inbound`, with counts per type, the latest
+  event time, the pull time and the last reason code.

@@ -5,6 +5,7 @@ import { emitOrderCancelled, emitOrderInvoiced, emitOrderReturned, emitPaymentCa
 import { seedMasterData } from "./master"
 import { auditDeadLetter, erpEligible, erpSyncEnabled } from "./outbox"
 import { requestAutoProvisioning } from "./provision"
+import { pullErpFeeds } from "./feed"
 
 /**
  * Catch-up sweep and reconciliation (ADR 0021). The subscribers enqueue right after the commerce event; if that fails
@@ -234,5 +235,7 @@ export async function sweepAndReconcile(c: any, opts: Parameters<typeof sweepMis
       }
     }
   }
-  return { sweep, reconcile_businesses: Object.keys(reconcile).length, reconcile_mismatch: Object.values(reconcile).reduce((s, r) => s + r.mismatch, 0), reconcile_requeued: Object.values(reconcile).reduce((s, r) => s + r.requeued, 0) }
+  // ERP to Core: pull the ERP-originated documents of every ready business (pull only, signed, test businesses only).
+  const feed = sweep.skipped ? null : await pullErpFeeds(c, { env: opts.env, now: opts.now, config: opts.config })
+  return { sweep, feed, reconcile_businesses: Object.keys(reconcile).length, reconcile_mismatch: Object.values(reconcile).reduce((s, r) => s + r.mismatch, 0), reconcile_requeued: Object.values(reconcile).reduce((s, r) => s + r.requeued, 0) }
 }

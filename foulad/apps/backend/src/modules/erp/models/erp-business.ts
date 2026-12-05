@@ -23,4 +23,9 @@ export const ErpBusiness = model
     provision_next_at: model.dateTime().nullable(),
     /** A reason code only (never a message from the ERP body). */
     last_error_reason: model.text().nullable(),
+    /** ERP to Core feed: the last cursor stored after its page was durably applied (null: from the start). */
+    feed_cursor: model.text().nullable(),
+    feed_pulled_at: model.dateTime().nullable(),
+    /** A reason code only, for the last failed pull (null after a successful one). */
+    feed_error_reason: model.text().nullable(),
   })

@@ -19,6 +19,7 @@ export const STATUS_PATH = "/api/method/sedra_erp.api.status"
 export const RECONCILE_PATH = "/api/method/sedra_erp.api.reconcile"
 export const PROVISION_PATH = "/v1/provision"
 export const PROVISION_STATUS_PATH = "/v1/provision_status"
+export const FEED_PATH = "/api/method/sedra_erp.api.feed_events"
 export const PING_PATH = "/api/method/ping"
 /** The gateway's business id rule (BUSINESS_RE). */
 export const ERP_BUSINESS_ID_RE = /^[a-z0-9]{4,40}$/
@@ -261,6 +262,26 @@ export async function reconcileEvents(cfg: ErpGatewayConfig, business: string, e
   if (t.kind !== "response") return t
   const m = unwrap(t.body)
   if (t.status === 200 && m?.ok === true && m.found && typeof m.found === "object" && Array.isArray(m.missing)) return { kind: "ok", found: m.found, missing: m.missing, totals: m.totals ?? { invoiced: 0, receivable: 0, invoices: 0, received: 0, payments: 0 } }
+  if (t.status === 401 || t.status === 408 || t.status === 429 || t.status >= 500) return { kind: "retryable", reason: `http_${t.status}`, status: t.status }
+  return { kind: "permanent", reason: `http_${t.status}`, status: t.status }
+}
+
+export type FeedPage = { kind: "ok"; events: any[]; next: string | null; has_more: boolean } | { kind: "retryable" | "permanent"; reason: string; status: number | null }
+
+/**
+ * POST sedra_erp.api.feed_events (contract erp-core-v1): one page of ERP-originated events after `after` (null: from the
+ * start), at most `limit` (1..100). Read-only on the ERP side; Core stores `next` only after the page is applied.
+ */
+export async function feedEvents(cfg: ErpGatewayConfig, business: string, after: string | null, limit = 100, opts: ErpSendOptions = {}): Promise<FeedPage> {
+  const body: Record<string, unknown> = { limit: Math.min(100, Math.max(1, Math.floor(limit))) }
+  if (after) body.after = after
+  const t = await transport(cfg, "POST", FEED_PATH, business, Buffer.from(JSON.stringify(body), "utf8"), opts)
+  if (t.kind !== "response") return t
+  const m = unwrap(t.body)
+  if (t.status === 200 && m?.ok === true && Array.isArray(m.events) && (m.next === null || typeof m.next === "string") && typeof m.has_more === "boolean") {
+    return { kind: "ok", events: m.events, next: m.next, has_more: m.has_more }
+  }
+  if (t.status === 200) return { kind: "permanent", reason: "feed_malformed", status: 200 }
   if (t.status === 401 || t.status === 408 || t.status === 429 || t.status >= 500) return { kind: "retryable", reason: `http_${t.status}`, status: t.status }
   return { kind: "permanent", reason: `http_${t.status}`, status: t.status }
 }
