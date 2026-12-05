@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import {
   DELIVERY_SKU, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildCustomerEvent, buildDepositEvent, buildInvoicedEvent, buildProductEvent, buildProfile, buildRefundedEvent,
-  buildReturnedEvent, buildSettledEvent, capturedEventId, contentHash, erpContractViolation, invoicedEventId, localDate, providerOf, roundMoney,
+  buildReturnedEvent, buildSettledEvent, captureEventId, capturedEventId, capturesOf, contentHash, erpContractViolation, invoicedEventId, localDate, providerOf, roundMoney,
 } from "../erp/events"
 import { erpBusinessId } from "../erp/business"
 import { ERP_BUSINESS_ID_RE } from "../erp/client"
@@ -100,11 +100,28 @@ describe("order.invoiced", () => {
   })
 })
 
+describe("order.invoiced customer name", () => {
+  it("is cut to 140 characters so a long name does not dead-letter the invoice", () => {
+    const r = buildInvoicedEvent(order({ customer: { first_name: "A".repeat(100), last_name: "B".repeat(100) } }), { vatRegistered: true }) as any
+    expect(r.event.customer_name).toHaveLength(140)
+    expect(erpContractViolation(r.event)).toBeNull()
+  })
+})
+
 describe("payment.captured", () => {
   it("sums the captures for the order and names the provider group", () => {
     const r = buildCapturedEvent({ id: "pay_1", currency_code: "bhd", amount: 10, provider_id: "pp_sedra_sandbox", captures: [{ amount: 5.4945, created_at: "2026-12-04T08:00:00Z" }] }, "order_01ABC", {})
     expect(r).toEqual({ ok: true, event: { type: "payment.captured", event_id: "pay_pay_1:captured", order_id: "order_01ABC", date: "2026-12-04", amount: 5.495, provider: "other" }, core: { currency: "bhd", provider_id: "pp_sedra_sandbox" } })
     expect(capturedEventId("pay_1")).toBe("pay_pay_1:captured")
+  })
+  it("a later capture of the same payment is its own event with its own id; the first keeps the original id", () => {
+    const pay = { id: "pay_1", currency_code: "bhd", amount: 10, provider_id: "pp_x", captures: [{ id: "capt_b", amount: 4, created_at: "2026-12-05T08:00:00Z" }, { id: "capt_a", amount: 6, created_at: "2026-12-04T08:00:00Z" }] }
+    const caps = capturesOf(pay)
+    expect(caps.map((c: any) => c.id)).toEqual(["capt_a", "capt_b"])
+    const evs = caps.map((c: any, i: number) => (buildCapturedEvent(pay, "order_01ABC", { capture: { id: c.id, amount: c.amount, created_at: c.created_at, first: i === 0 } }) as any).event)
+    expect(evs.map((e: any) => [e.event_id, e.amount, e.date])).toEqual([["pay_pay_1:captured", 6, "2026-12-04"], ["pay_pay_1:captured:capt_b", 4, "2026-12-05"]])
+    expect(erpContractViolation(evs[1])).toBeNull()
+    expect(captureEventId("p".repeat(60), "c".repeat(60), false).length).toBeLessThanOrEqual(96)
   })
   it("refuses other currencies and zero amounts", () => {
     expect(buildCapturedEvent({ id: "p", currency_code: "sar", amount: 1 }, "o", {}).ok).toBe(false)

@@ -75,7 +75,7 @@ not sent (`profile_incomplete:<fields>` in `accounting.sync_status`); a test bus
 | `product.upserted` (delivery) | `prd_delivery:v<n>` | service item `SEDRA-DELIVERY` for shipping charges |
 | `customer.upserted` | `cus_<customer id>:v<n>` | name, type, VAT number, default billing address; never email or phone |
 | `order.invoiced` | `ord_<order id>:invoiced` | order placed or completed; lines at net unit price, rounding residue as a second line of the same sku, shipping as a delivery line; depends on customer and item events |
-| `payment.captured` | `pay_<payment id>:captured` | captured payment of an order; depends on the invoice; provider from the payment provider (cash, bank_transfer, other for offline) |
+| `payment.captured` | `pay_<payment id>:captured` (first capture), `pay_<payment id>:captured:<capture id>` (each later capture) | one event per capture of a payment of an order, each with its own amount (the event carries no payment id, so ERP posts every event id once; several per payment and order are normal); depends on the invoice; provider from the payment provider (cash, bank_transfer, other for offline) |
 | `deposit.received` | `pay_<payment id>:deposit` | captured payment collection of a booking (no invoice needed) |
 | `order.cancelled` | `ord_<order id>:cancelled` | `order.canceled`; credit note; depends on the invoice |
 | `order.returned` | `ret_<return id>:returned` | `order.return_received`; credit note for received lines |
@@ -87,10 +87,19 @@ Bahrain VAT is taken from Core's tax lines (net prices, never recomputed); Core'
 Delivery order is enforced in SQL (`depends_on` must be applied). A dead-lettered invoice keeps its payment waiting and
 visible in `accounting.sync_status` (`blocked_by_dead_letter`).
 
+Dead letters Core creates itself, without a call: `contract:<field>` (Core's mirror of ERP's validator),
+`marketplace_unsupported` (an invoice of an order with an item of another business than the order's, so marketplace
+orders are not posted and nothing is written to the vendor's outbox; open question 3), `retries_exhausted:<reason>` (30
+attempts, also when the site does not exist yet). A fact Core could not build (`unsupported_currency`, `invalid_input`...)
+is stored without an event; the sweep and `accounting.retry_failed` rebuild it from its source in place (same event id)
+once it can be built, and `retry_failed` reports the ones that still cannot as `still_unbuildable` instead of requeueing
+them. Customer names are cut to 140 characters. `SEDRA_ERP_GATEWAY_URL` must be https with no path or credentials (plain
+http only for loopback or private-network hosts, for a local test gateway); otherwise the gateway counts as not configured.
+
 ## Durability and catch-up
 
 Outbox row first (unique deterministic `event_id`), then delivery with retry. The `sedra-erp-sweep` job (every 10 min)
-re-enqueues invoices, captures, refunds and cancellations of the last 14 days that have no outbox row because the
+re-enqueues invoices, captures (every capture without an event), refunds and cancellations of the last 14 days that have no outbox row because the
 subscriber failed, requests ledgers for opted-in test businesses and repeats master data seeding. It then calls
 `sedra_erp.api.reconcile` (at most 500 event ids): matching amounts (within rounding) are recorded, documents ERP lacks
 are re-enqueued, a mismatch is audited. No fact is lost silently and none is duplicated.

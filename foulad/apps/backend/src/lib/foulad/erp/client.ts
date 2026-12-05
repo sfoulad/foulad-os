@@ -32,13 +32,31 @@ export const ERP_DEFAULT_TIMEOUT_MS = 15_000
 
 export type ErpGatewayConfig = { url: string; keyId: string; secret: string; timeoutMs: number }
 
+/**
+ * The gateway URL must be https, with no path, query or credentials (the request paths are fixed by the contract and the
+ * signature covers them). Plain http is accepted only for a loopback or private-network host (a local test gateway).
+ */
+export function gatewayUrlAllowed(raw: string): boolean {
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    return false
+  }
+  if (u.username || u.password || u.search || u.hash || (u.pathname && u.pathname !== "/")) return false
+  if (u.protocol === "https:") return true
+  if (u.protocol !== "http:") return false
+  const h = u.hostname.replace(/^\[|\]$/g, "")
+  return h === "localhost" || h === "::1" || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+}
+
 /** The gateway configuration from the environment, or null when any value is missing. */
 export function erpGatewayConfig(env: Record<string, string | undefined> = process.env): ErpGatewayConfig | null {
   const url = String(env.SEDRA_ERP_GATEWAY_URL ?? "").trim().replace(/\/+$/, "")
   const keyId = String(env.SEDRA_ERP_KEY_ID ?? "").trim()
   const secret = String(env.SEDRA_ERP_SIGNING_SECRET ?? "")
   if (!url || !keyId || !secret) return null
-  if (!/^https?:\/\//.test(url)) return null
+  if (!gatewayUrlAllowed(url)) return null
   return { url, keyId, secret, timeoutMs: ERP_DEFAULT_TIMEOUT_MS }
 }
 

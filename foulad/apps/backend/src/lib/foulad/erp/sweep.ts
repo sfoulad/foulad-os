@@ -31,7 +31,7 @@ const SC_LINK = "foulad_tenant_foulad_tenant_sales_channel_sales_channel"
 export const SWEEP_LOOKBACK_DAYS = 14
 export const SWEEP_BATCH = 200
 /** Invoice totals may differ from Core's expectation by rounding at ERP (a few fils); anything above is a mismatch. */
-export const INVOICE_TOLERANCE = 0.005
+export const INVOICE_TOLERANCE = 0.002
 export const AMOUNT_TOLERANCE = 0.0005
 export const RECONCILE_MAX_REQUEUES = 3
 
@@ -41,7 +41,11 @@ type Q = { sql: string; args: any[] }
 
 /** Source facts without an outbox row, per kind. `since` bounds the lookback; every query is scoped to the tenant. */
 function queries(tenantId: string, since: Date, limit: number): Record<"invoices" | "payments" | "bookingPayments" | "cancellations" | "returns" | "refunds", Q> {
-  const noRow = (idExpr: string) => `not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.event_id = ${idExpr})`
+  // An unbuilt dead letter (no ERP event in its payload) does not count as a row: the emitter heals it when the fact can be built now.
+  const noRow = (idExpr: string) => `not exists (select 1 from foulad_erp_outbox x where x.deleted_at is null and x.event_id = ${idExpr} and x.payload->>'event_id' is not null)`
+  // One event per capture (the first under the original id): a payment is missing facts while it has more captures than real outbox rows.
+  const capturesMissing = `(select greatest(count(*), 1) from capture cp where cp.payment_id = p.id and cp.deleted_at is null)
+                 > (select count(*) from foulad_erp_outbox x where x.deleted_at is null and x.type = 'payment.captured' and x.source_id = p.id and x.payload->>'event_id' is not null)`
   const own = `join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null and l.foulad_tenant_id = ?`
   return {
     invoices: {
@@ -54,7 +58,8 @@ function queries(tenantId: string, since: Date, limit: number): Record<"invoices
       sql: `select p.id from payment p
               join order_payment_collection opc on opc.payment_collection_id = p.payment_collection_id and opc.deleted_at is null
               join "order" o on o.id = opc.order_id and o.deleted_at is null ${own}
-             where p.deleted_at is null and p.captured_at is not null and p.captured_at >= ? and ${noRow(`'pay_' || p.id || ':captured'`)}
+             where p.deleted_at is null and p.captured_at is not null and p.captured_at >= ?
+               and ${capturesMissing}
              order by p.captured_at asc limit ?`,
       args: [tenantId, since, limit],
     },

@@ -95,7 +95,7 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   const gate = await erpEligible(c, input.tenantId, env)
   if (!gate.ok) return { status: "skipped", reason: gate.reason }
   const existing = await findByEventId(c, input.eventId)
-  if (existing) return { status: "exists", row: existing }
+  if (existing) return isUnbuilt(existing) && input.event ? healUnbuilt(c, existing, input) : { status: "exists", row: existing }
   const biz = await ensureErpBusiness(c, input.tenantId)
   if (input.event && (input.event.event_id !== input.eventId || input.event.type !== input.type)) throw new Error("ERP event id or type does not match the outbox row")
   // Core mirrors ERP's validation: an event ERP would refuse with 422 is kept as a dead letter without a call.
@@ -119,6 +119,28 @@ export async function enqueueErpEvent(c: any, input: EnqueueInput, env: NodeJS.P
   }
   if (failed) await auditDeadLetter(c, row)
   return { status: "created", row }
+}
+
+/** A dead letter whose event Core could not build: the payload holds only the source id, no ERP event. */
+export const isUnbuilt = (row: any) => row?.status === "failed_permanent" && !row?.payload?.event_id
+
+/**
+ * The source can be built now (a missing profile field was filled in, a deploy fixed the mapping): the unbuilt dead letter
+ * gets the real event, in place and under the same event id, and goes back to pending (or stays a dead letter with the
+ * contract reason). Only a row that was never sent is healed, so nothing already applied can change.
+ */
+async function healUnbuilt(c: any, row: any, input: EnqueueInput): Promise<EnqueueResult> {
+  const ev = input.event as Record<string, unknown>
+  if (ev.event_id !== row.event_id || ev.type !== row.type) return { status: "exists", row }
+  const violation = erpContractViolation(ev)
+  const failure = violation ? `contract:${violation.split(":")[0].replace(/[^A-Za-z0-9_.]/g, "_")}` : null
+  // The module merges json columns on update; the payload must be exactly the event (no leftover source_id), so replace it in SQL.
+  await pg(c).raw(`update foulad_erp_outbox set payload = ?::jsonb where id = ? and deleted_at is null`, [JSON.stringify(ev), row.id])
+  const updated = await svc(c).updateErpOutboxEvents({
+    id: row.id, depends_on: input.dependsOn ?? row.depends_on ?? [], meta: input.meta ?? row.meta ?? null,
+    status: failure ? "failed_permanent" : "pending", attempts: 0, next_attempt_at: input.notBefore ?? new Date(), last_error_reason: failure ? safeReason(failure) : null,
+  })
+  return { status: "created", row: { ...row, ...updated } }
 }
 
 export async function findByEventId(c: any, eventId: string) {
@@ -212,7 +234,11 @@ async function deliverOne(c: any, row: any, cfg: ErpGatewayConfig, send: Sender,
     })
     return "applied"
   }
-  if (outcome.kind === "not_provisioned") return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "waiting_provisioning")
+  if (outcome.kind === "not_provisioned") {
+    // Waiting for a site is not a retry storm, but not forever either: the same attempt cap as every other retry.
+    if (row.attempts >= ERP_MAX_ATTEMPTS) return deadLetter(c, row, `retries_exhausted:${outcome.reason}`, outcome.status)
+    return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "waiting_provisioning")
+  }
   if (outcome.kind === "permanent") return deadLetter(c, row, outcome.reason, outcome.status)
   if (row.attempts >= ERP_MAX_ATTEMPTS) return deadLetter(c, row, `retries_exhausted:${outcome.reason}`, outcome.status)
   return reschedule(c, row, now, row.attempts, outcome.reason, outcome.status, "retrying", false, rand)
@@ -283,11 +309,33 @@ export async function erpSyncStatus(c: any, tenantId: string, env: NodeJS.Proces
   }
 }
 
-/** accounting.retry_failed: puts this business's dead letters (or the named ones) back to pending, attempts reset. */
-export async function retryFailedErpEvents(c: any, tenantId: string, eventIds?: string[]) {
+/**
+ * accounting.retry_failed: puts this business's dead letters (or the named ones) back to pending, attempts reset. A dead
+ * letter that holds no ERP event (Core could not build it) is rebuilt from its source first; one that still cannot be
+ * built stays a dead letter (it would only fail again as payload_mismatch) and is listed in `still_unbuildable`.
+ */
+export async function retryFailedErpEvents(c: any, tenantId: string, eventIds?: string[], opts: { env?: NodeJS.ProcessEnv; rebuild?: (c: any, row: any, env: NodeJS.ProcessEnv) => Promise<void> } = {}) {
   const rows = await svc(c).listErpOutboxEvents({ tenant_id: tenantId, status: "failed_permanent", ...(eventIds?.length ? { event_id: eventIds } : {}) }, { take: 500 })
-  if (rows.length) await svc(c).updateErpOutboxEvents(rows.map((r: any) => ({ id: r.id, status: "pending", attempts: 0, next_attempt_at: new Date() })))
-  return { requeued: rows.length, event_ids: rows.map((r: any) => r.event_id) }
+  const requeue: any[] = []
+  const healed: string[] = []
+  const stillUnbuildable: string[] = []
+  for (const r of rows) {
+    if (!isUnbuilt(r)) {
+      requeue.push(r)
+      continue
+    }
+    await opts.rebuild?.(c, r, opts.env ?? process.env).catch(() => null)
+    const fresh = await findByEventId(c, r.event_id)
+    if (fresh && !isUnbuilt(fresh)) {
+      // Healed in place: pending again, or a contract dead letter (which a later retry may requeue).
+      if (fresh.status === "pending") healed.push(r.event_id)
+    } else stillUnbuildable.push(r.event_id)
+  }
+  if (requeue.length) await svc(c).updateErpOutboxEvents(requeue.map((r: any) => ({ id: r.id, status: "pending", attempts: 0, next_attempt_at: new Date() })))
+  return {
+    requeued: requeue.length + healed.length, event_ids: [...requeue.map((r: any) => r.event_id), ...healed],
+    ...(stillUnbuildable.length ? { still_unbuildable: stillUnbuildable } : {}),
+  }
 }
 
 /** Preview for the approval: what retry_failed would requeue (no change). */

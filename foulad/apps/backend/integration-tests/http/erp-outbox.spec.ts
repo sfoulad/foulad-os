@@ -9,8 +9,8 @@ import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { BOOKING_MODULE } from "../../src/modules/booking"
 import { erpBusinessId, ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
-import { deliverDue, enqueueErpEvent, erpSyncStatus, retryFailedErpEvents, ERP_BACKOFF_BASE_MS, ERP_DELIVERY_CAPABILITY, type ErpActor, type Sender } from "../../src/lib/foulad/erp/outbox"
-import { emitOrderInvoiced, emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
+import { deliverDue, enqueueErpEvent, erpSyncStatus, retryFailedErpEvents, ERP_BACKOFF_BASE_MS, ERP_MAX_ATTEMPTS, ERP_DELIVERY_CAPABILITY, type ErpActor, type Sender } from "../../src/lib/foulad/erp/outbox"
+import { emitOrderInvoiced, emitPaymentCaptured, emitPaymentRefunded, rebuildUnbuilt } from "../../src/lib/foulad/erp/emit"
 import { emitProductMaster, emitProfileMaster, seedMasterData } from "../../src/lib/foulad/erp/master"
 import { provisionPass, requestProvisioningAgain, PROVISION_MAX_FAILURES, PROVISION_BACKOFF_BASE_MS } from "../../src/lib/foulad/erp/provision"
 import { reconcileBusiness, sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
@@ -148,7 +148,7 @@ medusaIntegrationTestRunner({
         const f = fake(applied)
         await deliver(f.send)
         const idA = erpBusinessId(t.A.tenant.id), idB = erpBusinessId(t.B.tenant.id)
-        expect(f.calls.map((x) => [x.business, x.event_id]).sort()).toEqual([[idA, "ord_order_a_0001:invoiced"], [idB, "ord_order_b_0001:invoiced"]])
+        expect(f.calls.map((x) => [x.business, x.event_id]).sort()).toEqual([[idA, "ord_order_a_0001:invoiced"], [idB, "ord_order_b_0001:invoiced"]].sort())
         // A row of business A that claims business B's id (tampering or a bug) is never sent.
         const { row } = (await enqInvoice(t.A.tenant.id, "order_swap")) as any
         await erp().updateErpOutboxEvents({ id: row.id, erp_business_id: idB })
@@ -620,6 +620,93 @@ medusaIntegrationTestRunner({
         expect(d).toMatchObject({ type: "deposit.received", status: "pending", depends_on: [] })
         expect(d.payload).toMatchObject({ amount: 3, walkin_key: "walkin", customer_name: "Walk-in customer" })
         expect(d.payload.order_id).toBeUndefined()
+      })
+
+      /* ------------------------------------------------------------------ review follow-ups (PR #222) */
+
+      it("a not-provisioned site is waited for only up to the attempt cap, then dead-lettered with a clear reason", async () => {
+        await enqInvoice(t.A.tenant.id, "order_cap")
+        await ready(t.A.tenant.id)
+        const [row] = await rows()
+        await erp().updateErpOutboxEvents({ id: row.id, attempts: ERP_MAX_ATTEMPTS - 1 })
+        const wait = fake(() => ({ kind: "not_provisioned", reason: "erp_site_missing", status: 404 }))
+        expect(await deliver(wait.send)).toMatchObject({ dead_lettered: 1, waiting_provisioning: 0 })
+        expect((await rows())[0]).toMatchObject({ status: "failed_permanent", last_error_reason: "retries_exhausted:erp_site_missing" })
+      })
+
+      it("a marketplace order (an item of another business) is dead-lettered as marketplace_unsupported and never touches the vendor's outbox", async () => {
+        const productSvc: any = c().resolve(Modules.PRODUCT)
+        const link: any = c().resolve(ContainerRegistrationKeys.LINK)
+        const [p] = await productSvc.createProducts([{ title: "Vendor widget", variants: [{ title: "Default variant", sku: "SYN-V-1", manage_inventory: false }], status: "published" }])
+        await link.create({ [TENANT_MODULE]: { foulad_tenant_id: t.B.tenant.id }, [Modules.PRODUCT]: { product_id: p.id } })
+        const order = await realOrder(t.A, { items: [{ title: "Vendor widget", quantity: 1, unit_price: 4.995, variant_id: p.variants[0].id, product_id: p.id }] })
+        const r = (await emitOrderInvoiced(c(), order.id, null, ON)) as any
+        expect(r.row).toMatchObject({ tenant_id: t.A.tenant.id, status: "failed_permanent", last_error_reason: "marketplace_unsupported", event_id: `ord_${order.id}:invoiced` })
+        expect(await rows({ tenant_id: t.B.tenant.id })).toHaveLength(0)
+        expect(await erp().listErpBusinesses({ tenant_id: t.B.tenant.id }, { take: 5 })).toHaveLength(0)
+        // Visible to platform admins in the failed-operations audit.
+        const audit = await (c().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ capability: ERP_DELIVERY_CAPABILITY, tenant_id: t.A.tenant.id }, { take: 10 })
+        expect(audit.some((a: any) => a.error === "marketplace_unsupported")).toBe(true)
+      })
+
+      it("an invoice that could not be built is rebuilt from its source by the sweep and by retry_failed (not stuck as payload_mismatch)", async () => {
+        const o1 = await realOrder(t.A)
+        const o2 = await realOrder(t.A)
+        await ready(t.A.tenant.id)
+        // Break the source (a currency Core cannot post), emit: an unbuilt dead letter.
+        await pg().raw(`update "order" set currency_code = 'usd' where id in (?, ?)`, [o1.id, o2.id])
+        const bad = (await emitOrderInvoiced(c(), o1.id, null, ON)) as any
+        await emitOrderInvoiced(c(), o2.id, null, ON)
+        expect(bad.row).toMatchObject({ status: "failed_permanent", last_error_reason: "unsupported_currency", payload: { source_id: o1.id } })
+        // The source is fixed: the sweep heals o1 in place.
+        await pg().raw(`update "order" set currency_code = 'bhd' where id = ?`, [o1.id])
+        const sw = await sweepMissingFacts(c(), { env: ON, skipMaster: true })
+        expect(sw.errors).toBe(0)
+        const healed = await byId(`ord_${o1.id}:invoiced`)
+        expect(healed).toMatchObject({ status: "pending", attempts: 0, last_error_reason: null })
+        expect(healed.payload).toMatchObject({ type: "order.invoiced", event_id: `ord_${o1.id}:invoiced`, order_id: o1.id })
+        expect(healed.payload.source_id).toBeUndefined()
+        expect((await rows({ event_id: `ord_${o1.id}:invoiced` }))).toHaveLength(1)
+        expect(await byId(`ord_${o2.id}:invoiced`)).toMatchObject({ status: "failed_permanent", payload: { source_id: o2.id } })
+        await pg().raw(`update "order" set currency_code = 'bhd' where id = ?`, [o2.id])
+        // retry_failed heals o2 (it would otherwise requeue a payload that dead-letters again).
+        expect(await retryFailedErpEvents(c(), t.A.tenant.id, [`ord_${o2.id}:invoiced`], { env: ON, rebuild: rebuildUnbuilt })).toMatchObject({ requeued: 1, event_ids: [`ord_${o2.id}:invoiced`] })
+        expect((await byId(`ord_${o2.id}:invoiced`)).payload).toMatchObject({ order_id: o2.id })
+        // Still unbuildable: stays a dead letter and is reported, never requeued.
+        await pg().raw(`update "order" set currency_code = 'usd' where id = ?`, [o2.id])
+        await pg().raw(`update foulad_erp_outbox set status = 'failed_permanent', payload = ?::jsonb where event_id = ?`, [JSON.stringify({ source_id: o2.id }), `ord_${o2.id}:invoiced`])
+        expect(await retryFailedErpEvents(c(), t.A.tenant.id, [`ord_${o2.id}:invoiced`], { env: ON, rebuild: rebuildUnbuilt })).toMatchObject({ requeued: 0, still_unbuildable: [`ord_${o2.id}:invoiced`] })
+        // Delivery of the healed row works end to end.
+        const f = fake(applied)
+        for (let i = 0; i < 3; i++) await deliver(f.send)
+        expect(f.calls.map((x) => x.event_id)).toContain(`ord_${o1.id}:invoiced`)
+      })
+
+      it("a later partial capture of the same payment is posted as its own payment.captured, by the emitter and by the sweep", async () => {
+        const order = await realOrder(t.A)
+        await ready(t.A.tenant.id)
+        await emitOrderInvoiced(c(), order.id, null, ON)
+        await capturedPayment(order.id, "pay_multi", 6)
+        expect((await emitPaymentCaptured(c(), "pay_multi", null, ON)).map((x: any) => x.status)).toEqual(["created"])
+        expect((await byId("pay_pay_multi:captured")).payload.amount).toBe(6)
+        // A second capture lands later on the same payment.
+        await pg().raw(`insert into capture (id, amount, raw_amount, payment_id, created_by, created_at, updated_at) values ('capt_multi2', 4, '{"value":"4","precision":20}', 'pay_multi', 'user_erp_cashier', now() + interval '1 minute', now())`)
+        const sw = await sweepMissingFacts(c(), { env: ON, skipMaster: true })
+        expect(sw).toMatchObject({ payments: 1, errors: 0 })
+        const second = await byId("pay_pay_multi:captured:capt_multi2")
+        expect(second).toMatchObject({ type: "payment.captured", status: "pending", depends_on: [`ord_${order.id}:invoiced`] })
+        expect(second.payload.amount).toBe(4)
+        // The first row is untouched; a repeat adds nothing.
+        expect((await byId("pay_pay_multi:captured")).payload.amount).toBe(6)
+        expect((await emitPaymentCaptured(c(), "pay_multi", null, ON)).map((x: any) => x.status)).toEqual(["exists", "exists"])
+        expect((await sweepMissingFacts(c(), { env: ON, skipMaster: true })).payments).toBe(0)
+        // A row emitted before per-capture ids carried the whole sum: the second capture is covered by it, not posted twice.
+        await capturedPayment(order.id, "pay_legacy", 10)
+        await pg().raw(`insert into capture (id, amount, raw_amount, payment_id, created_by, created_at, updated_at) values ('capt_legacy2', 4, '{"value":"4","precision":20}', 'pay_legacy', 'user_erp_cashier', now() + interval '1 minute', now())`)
+        await enqPayment(t.A.tenant.id, "pay_legacy", order.id)
+        await erp().updateErpOutboxEvents({ id: (await byId("pay_pay_legacy:captured")).id, payload: { ...payment("pay_legacy", order.id), amount: 14 } })
+        expect((await emitPaymentCaptured(c(), "pay_legacy", null, ON)).map((x: any) => x.status)).toEqual(["exists"])
+        expect(await rows({ source_id: "pay_legacy" })).toHaveLength(1)
       })
 
       /* ------------------------------------------------------------------ reconciliation */

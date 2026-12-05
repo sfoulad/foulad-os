@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { defineCapability } from "../registry"
+import { rebuildUnbuilt } from "../erp/emit"
 import { erpSyncStatus, previewRetryFailed, retryFailedErpEvents } from "../erp/outbox"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
@@ -42,7 +43,7 @@ defineCapability({
     would_request_provisioning: !input.event_ids?.length && (await erpBusinessOf(ctx.container, ctx.tenantId!))?.state === "failed",
   }),
   handler: async (ctx, input) => {
-    const r = await retryFailedErpEvents(ctx.container, ctx.tenantId!, input.event_ids)
+    const r = await retryFailedErpEvents(ctx.container, ctx.tenantId!, input.event_ids, { rebuild: rebuildUnbuilt })
     // A failed ledger setup is requested again only by a call without a list of events (the whole business).
     const provisioning = input.event_ids?.length ? false : await requestProvisioningAgain(ctx.container, ctx.tenantId!)
     return { ...r, provisioning_requested: provisioning }
