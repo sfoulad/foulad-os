@@ -7,9 +7,10 @@
  * API credentials, AI connections and devices send customer_id of a customer already linked to the business (guest and contact: 403 staff_only). Signed-in staff may type a
  * contact (guest is its deprecated alias): a verified contact of a linked customer links it, anything else is recorded as staff_recorded with an identical response and can
  * never take an online payment. The suite books for a linked qa-shop customer with customer_id and checks each of those rules.
- * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1): when the server reports customer_auth_v2 for qa-shop, a guest cannot hold a slot online and cannot
- * pay or confirm a deposit booking (401 sign_in_required); the hold then follows a signed-in QA customer (Firebase test number),
- * who pays, confirms, reschedules and cancels it. That needs
+ * D15 (SEDRA_CUSTOMER_AUTH_V2=qa|1, guest checkout prohibited since 2026-12-04): when the server reports customer_auth_v2 for qa-shop, a guest hold is
+ * refused online (401 sign_in_required, on qa-shop and through the marketplace; the staff bookings.hold below is the offline path). The suite then signs in a QA
+ * customer (Firebase test number), who holds, pays the deposit, confirms, reschedules and cancels the booking and holds through the marketplace; a signed-out
+ * caller cannot confirm, pay, reschedule or cancel that booking (404). That needs
  *   QA_PHONE_NUMBER (e.g. +16505550102; fallback +16505550103) and QA_PHONE_CODE (its code from the Firebase console;
  *   keep it in the Keychain, never in the repository). Not needed when customer_auth_v2 is false (local runs).
  */
@@ -17,7 +18,7 @@ import fs from "node:fs"
 import { loadFixtures } from "./lib/env-fixtures.mjs"
 import { guardSecrets } from "./qa-allowlist.mjs"
 import crypto from "node:crypto"
-import { qaCheckoutPolicy, signInQaCustomer } from "./lib/qa-customer.mjs"
+import { guestRefusalMismatch, qaCheckoutPolicy, signInQaCustomer } from "./lib/qa-customer.mjs"
 import { seededPlatformAdmin } from "./platform-admin-session.mjs"
 
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
@@ -85,6 +86,11 @@ async function linkedCustomer() {
   if (ctx.cust) return ctx.cust
   if (D15) {
     ctx.qa = ctx.qa ?? (await signInQaCustomer({ base: BASE, publishableKey: PK }))
+    // The cached session (QA_SESSION_CACHE) may belong to an account re-created after customer-accounts deleted the old one, which is
+    // not yet linked to qa-shop (staff holds with its customer_id would answer 409 customer_identification_required). Link it the way
+    // a signed-in customer does (idempotent); no new phone sign-in.
+    const link = await http("POST", "/store/sedra/customers/link", { token: ctx.qa.token, pk: PK })
+    assert(link.status === 200 && link.json?.linked === true, `link QA customer to ${T}: ${link.status} ${JSON.stringify(link.json).slice(0, 200)}`)
     ctx.cust = ctx.qa.customer_id
   } else {
     const email = `booking-cust-${rid()}@example.com`, password = `Bk-${rid()}-pass1!`
@@ -222,23 +228,28 @@ await check("public API: services, locations, staff (names only) and availabilit
   assert(other.status === 404, `other business key -> ${other.status}`)
 })
 
-await check("guest booking with deposit: hold → sandbox payment → policy must be accepted → confirmed and deposit captured", async () => {
+await check(D15 ? "signed-in booking with deposit: a guest hold is refused; the signed-in QA customer holds → sandbox payment → policy must be accepted → confirmed and deposit captured" : "guest booking with deposit: hold → sandbox payment → policy must be accepted → confirmed and deposit captured", async () => {
   const start = at(ctx.day, "16:00", "+03:00")
-  const h = await http("POST", "/store/sedra/booking/bookings", { pk: PK, body: { service_id: ctx.cut.id, location_id: ctx.loc, starts_at: start, guest: { name: "Guest Payer", email: "guest@example.com" } } })
-  assert(h.status === 200 && h.json.access_token && h.json.booking.status === "hold" && h.json.booking.deposit_amount === "2.500", JSON.stringify(h.json).slice(0, 250))
-  ctx.guest = { id: h.json.booking.id, token: h.json.access_token }
-  const hdr = { "x-booking-token": ctx.guest.token }
+  const holdBody = { service_id: ctx.cut.id, location_id: ctx.loc, starts_at: start }
+  if (D15) {
+    // D15 (guest checkout prohibited, owner 2026-12-04): an online hold without a signed-in customer is refused, guest details or not.
+    const guestHold = await http("POST", "/store/sedra/booking/bookings", { pk: PK, body: { ...holdBody, guest: { name: "Guest Payer", email: "guest@example.com" } } })
+    assert(!guestRefusalMismatch(guestHold), `D15: guest booking hold refused? ${guestRefusalMismatch(guestHold)}`)
+    ctx.qa = await signInQaCustomer({ base: BASE, publishableKey: PK })
+  }
+  // Signed in (D15) the customer books as themselves and no access token exists; flag off, the guest gets a one-time access token.
+  const h = await http("POST", "/store/sedra/booking/bookings", { token: ctx.qa?.token, pk: PK, body: D15 ? holdBody : { ...holdBody, guest: { name: "Guest Payer", email: "guest@example.com" } } })
+  assert(h.status === 200 && (D15 || h.json.access_token) && h.json.booking.status === "hold" && h.json.booking.deposit_amount === "2.500", JSON.stringify(h.json).slice(0, 250))
+  ctx.guest = { id: h.json.booking.id, token: D15 ? null : h.json.access_token }
+  const hdr = ctx.guest.token ? { "x-booking-token": ctx.guest.token } : {}
   const noTok = await http("GET", `/store/sedra/booking/bookings/${ctx.guest.id}`, { pk: PK })
   assert(noTok.status === 404, "booking hidden without token")
   if (D15) {
-    // D15: a guest holds the slot but cannot take money or confirm a deposit; the hold follows the customer who signs in.
-    const early = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/confirm`, { pk: PK, headers: hdr, body: { accept_policy: true } })
-    assert(early.status === 401 && early.json.error.details.reason === "sign_in_required", `D15: guest confirm -> ${early.status} ${JSON.stringify(early.json)}`)
-    const guestPay = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/payment`, { pk: PK, headers: hdr, body: { provider_id: "pp_sedra_sandbox", data: { scenario: "success" } } })
-    assert(guestPay.status === 401 && guestPay.json.error.details.reason === "sign_in_required", `D15: guest deposit payment -> ${guestPay.status} ${JSON.stringify(guestPay.json)}`)
-    ctx.qa = ctx.qa ?? (await signInQaCustomer({ base: BASE, publishableKey: PK }))
-    const other = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/payment`, { token: ctx.qa.token, pk: PK, body: { provider_id: "pp_sedra_sandbox", data: { scenario: "success" } } })
-    assert(other.status === 404, `D15: the QA customer cannot take over a hold without its access token -> ${other.status}`)
+    // The held booking belongs to the QA customer: a signed-out caller can neither see, confirm nor pay it (404, it never confirms the booking exists).
+    const out = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/confirm`, { pk: PK, body: { accept_policy: true } })
+    assert(out.status === 404, `D15: signed-out confirm -> ${out.status} ${JSON.stringify(out.json).slice(0, 200)}`)
+    const outPay = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/payment`, { pk: PK, body: { provider_id: "pp_sedra_sandbox", data: { scenario: "success" } } })
+    assert(outPay.status === 404, `D15: signed-out deposit payment -> ${outPay.status} ${JSON.stringify(outPay.json).slice(0, 200)}`)
   } else {
     const early = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/confirm`, { pk: PK, headers: hdr, body: { accept_policy: true } })
     assert(early.status === 409 && early.json.error.details.reason === "payment_required", `confirm before payment -> ${early.status} ${JSON.stringify(early.json)}`)
@@ -246,10 +257,6 @@ await check("guest booking with deposit: hold → sandbox payment → policy mus
   const Q = ctx.qa?.token
   const pay = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/payment`, { token: Q, pk: PK, headers: hdr, body: { provider_id: "pp_sedra_sandbox", data: { scenario: "success" } } })
   assert(pay.status === 200 && pay.json.payment_session.id, JSON.stringify(pay.json).slice(0, 250))
-  if (D15) {
-    const early = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/confirm`, { pk: PK, headers: hdr, body: { accept_policy: true } })
-    assert(early.status === 401 && early.json.error.details.reason === "sign_in_required", `D15: confirm without the signed-in customer -> ${early.status}`)
-  }
   const noPolicy = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/confirm`, { token: Q, pk: PK, headers: hdr, body: {} })
   assert(noPolicy.status === 400 && noPolicy.json.error.details.reason === "policy_not_accepted", `policy -> ${noPolicy.status}`)
   const c = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/confirm`, { token: Q, pk: PK, headers: hdr, body: { accept_policy: true } })
@@ -257,12 +264,18 @@ await check("guest booking with deposit: hold → sandbox payment → policy mus
 })
 
 await check("customer reschedule carries payment; old booking becomes 'rescheduled'", async () => {
-  const hdr = { "x-booking-token": ctx.guest.token }
+  const hdr = ctx.guest.token ? { "x-booking-token": ctx.guest.token } : {}
   // Pick a real free time from availability (earlier steps occupy some slots on purpose).
   const av = ok(await inv("bookings.availability.search", { service_id: ctx.cut.id, location_id: ctx.loc, from_date: ctx.day, days: 2 }), "availability")
   const cur = ok(await inv("bookings.get", { id: ctx.guest.id }), "current").booking.starts_at
   const to = av.slots.map((x) => x.starts_at).find((x) => x !== new Date(cur).toISOString())
   assert(to, "a free slot to move to")
+  if (D15) {
+    // The booking is the QA customer's: a signed-out caller cannot move it (404) and it stays where it was.
+    const out = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/reschedule`, { pk: PK, body: { starts_at: to } })
+    assert(out.status === 404, `D15: signed-out reschedule -> ${out.status} ${JSON.stringify(out.json).slice(0, 200)}`)
+    assert(new Date(ok(await inv("bookings.get", { id: ctx.guest.id }), "unmoved").booking.starts_at).toISOString() === new Date(cur).toISOString(), "a refused signed-out reschedule moved the booking")
+  }
   const r = await http("POST", `/store/sedra/booking/bookings/${ctx.guest.id}/reschedule`, { token: ctx.qa?.token, pk: PK, headers: hdr, body: { starts_at: to } })
   assert(r.status === 200 && r.json.booking.status === "confirmed" && r.json.booking.paid_amount === "2.500" && new Date(r.json.booking.starts_at).toISOString() === to, JSON.stringify(r.json).slice(0, 300))
   const old = ok(await inv("bookings.get", { id: ctx.guest.id }), "old")
@@ -271,8 +284,14 @@ await check("customer reschedule carries payment; old booking becomes 'reschedul
 })
 
 await check("customer cancellation inside the free window refunds the deposit in full", async () => {
-  const hdr = { "x-booking-token": ctx.guest.token }
+  const hdr = ctx.guest.token ? { "x-booking-token": ctx.guest.token } : {}
   // The token belongs to the original guest record and is carried to the rescheduled booking.
+  if (D15) {
+    // The booking is the QA customer's: a signed-out caller cannot cancel it (404) and it stays confirmed.
+    const out = await http("POST", `/store/sedra/booking/bookings/${ctx.guestNew}/cancel`, { pk: PK, body: { confirm: true } })
+    assert(out.status === 404, `D15: signed-out cancellation -> ${out.status} ${JSON.stringify(out.json).slice(0, 200)}`)
+    assert(ok(await inv("bookings.get", { id: ctx.guestNew }), "still confirmed").booking.status === "confirmed", "a refused signed-out cancellation changed the booking")
+  }
   const terms = await http("POST", `/store/sedra/booking/bookings/${ctx.guestNew}/cancel`, { token: ctx.qa?.token, pk: PK, headers: hdr, body: {} })
   assert(terms.status === 200 && terms.json.confirmed === false && terms.json.terms.in_free_window === true && terms.json.terms.refund === "2.500", JSON.stringify(terms.json))
   const c = await http("POST", `/store/sedra/booking/bookings/${ctx.guestNew}/cancel`, { token: ctx.qa?.token, pk: PK, headers: hdr, body: { confirm: true } })
@@ -401,7 +420,13 @@ await check("marketplace: a published service books through the marketplace agai
   const slot = av.dates[0].slots.find((x) => x.staff.length >= 1)
   assert(slot, "marketplace sees the business's real availability")
   // Take every remaining unit at that time through the marketplace...
-  const h = await http("POST", "/store/sedra/booking/bookings", { pk: MPK, body: { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: slot.starts_at, guest: { name: "Marketplace guest" } } })
+  const mHold = { service_id: ctx.massage.id, location_id: ctx.loc, starts_at: slot.starts_at }
+  if (D15) {
+    // A guest cannot hold through the marketplace either; the signed-in QA customer can (both businesses are test businesses).
+    const guestHold = await http("POST", "/store/sedra/booking/bookings", { pk: MPK, body: { ...mHold, guest: { name: "Marketplace guest" } } })
+    assert(!guestRefusalMismatch(guestHold), `D15: marketplace guest hold refused? ${guestRefusalMismatch(guestHold)}`)
+  }
+  const h = await http("POST", "/store/sedra/booking/bookings", { token: D15 ? ctx.qa.token : undefined, pk: MPK, body: D15 ? mHold : { ...mHold, guest: { name: "Marketplace guest" } } })
   assert(h.status === 200 && h.json.booking.status === "hold", `marketplace hold ${h.status} ${JSON.stringify(h.json).slice(0, 160)}`)
   const g = ok(await inv("bookings.get", { id: h.json.booking.id }), "get")
   assert(g.booking.channel === "marketplace", g.booking.channel)
