@@ -88,6 +88,9 @@ medusaIntegrationTestRunner({
         expect(titles(plat)).toEqual(["Review B"])
         expect(plat.business_context).toBe("platform")
         expect((await api.get("/sedra/app/admin/inbox", { headers: { authorization: `Bearer ${ctx.tAdmin}`, "x-sedra-context": "merchant" }, validateStatus: () => true })).status).toBe(403)
+        // Admin status still protects in the merchant context: the account cannot delete itself (account route).
+        const del = await api.post("/sedra/app/me/delete-request", { confirm: "DELETE" }, { headers: { authorization: `Bearer ${ctx.tAdmin}` }, validateStatus: () => true })
+        expect([del.status, del.data?.error?.details?.reason]).toEqual([409, "platform_admin"])
         expect((await api.get("/sedra/app/admin/inbox", H(ctx.tA))).status).toBe(403)
         const audits = await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).listAuditLogs({ capability: "platform.admin_access", actor_id: ctx.admin }, { take: 50 })
         expect(audits.some((x: any) => x.input_redacted?.path?.includes("/admin/inbox"))).toBe(true)

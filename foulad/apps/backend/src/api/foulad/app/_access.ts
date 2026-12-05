@@ -24,7 +24,8 @@ import { contextLabel, inboxContext } from "../../../lib/foulad/notification-sco
  * each business. Platform administrator status shows as is_super_admin/experience and grants no merchant access.
  */
 export async function describeAccess(container: any, actor: Actor, o: { tenant?: string } = {}) {
-  const platformRole = actor.platformAdmin || actor.platformRole === true
+  // Merchant View hides platform status (the switch in the apps); membership answers are unchanged.
+  const platformRole = (actor.platformAdmin || actor.platformRole === true) && actor.merchantView !== true
   const users = container.resolve(Modules.USER)
   const tenants = container.resolve(TENANT_MODULE)
   const mk = container.resolve(MARKETPLACE_MODULE)
@@ -111,7 +112,7 @@ async function accountRouting(container: any, actor: Actor, businesses: any[], l
     pending_verification: businesses.filter((b) => PENDING_VERIFICATION.has(b.verification_status)).map((b) => ({ tenant_id: b.tenant_id, status: b.verification_status })),
     incomplete_onboarding: !!app,
   }
-  if (actor.platformAdmin || actor.platformRole === true) return { ...base, route: "platform_admin", reasons: [] as string[], eligibility: null }
+  if ((actor.platformAdmin || actor.platformRole === true) && actor.merchantView !== true) return { ...base, route: "platform_admin", reasons: [] as string[], eligibility: null }
   if (businesses.length) {
     if (phoneRequiredForMerchant && !phone) return { ...base, route: "verify_phone", reasons: ["phone_verification_required"], eligibility: null }
     return { ...base, route: businesses.length > 1 ? "choose_business" : "merchant", reasons: [] as string[], eligibility: null }

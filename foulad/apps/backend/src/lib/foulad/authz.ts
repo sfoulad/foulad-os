@@ -63,6 +63,8 @@ export type Actor = {
   context?: "merchant" | "platform"
   /** The person is a platform administrator. Grants nothing by itself: platform powers need the platform context. */
   platformRole?: boolean
+  /** Merchant View was asked for explicitly (X-Sedra-Context: merchant): the person sees the app as a merchant, platform status hidden. */
+  merchantView?: boolean
   /** Signed in with the QA secret (qa-auth.ts): always confined to test businesses, tagged in the audit log. */
   qaSession?: boolean
   /** The app session id of a QA session: credentials issued in it are tagged, so the same session may revoke them. */
@@ -89,7 +91,7 @@ export function withRequestContext(actor: Actor, headers: Record<string, any> = 
   const role = actor.platformAdmin || actor.platformRole === true
   const v = String(headers["x-sedra-context"] ?? query?.context ?? "").toLowerCase()
   if (opts.platform && role && v !== "merchant") return { ...actor, platformAdmin: true, platformRole: true, context: "platform" }
-  return { ...actor, platformAdmin: false, platformRole: role, context: "merchant" }
+  return { ...actor, platformAdmin: false, platformRole: role, context: "merchant", ...(v === "merchant" ? { merchantView: true } : {}) }
 }
 
 export function vendorScopeIn(actor: Actor, tenantId: string): string | null {

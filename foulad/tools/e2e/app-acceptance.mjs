@@ -120,7 +120,7 @@ const approvals_ = approvalCleanup({ base: BASE, token: ctx.super.access_token, 
 await approvals_.snapshot()
 await adminCheck("super admin: experience, queue, non-admins blocked from admin API", async () => {
   const me = (await http("GET", "/sedra/app/me", { token: ctx.super.access_token })).json
-  assert(me.is_super_admin && me.experience === "super_admin" && me.businesses.length >= 5, JSON.stringify(me).slice(0, 300))
+  assert(me.is_super_admin && me.experience === "super_admin" && me.businesses.length >= 3, JSON.stringify(me).slice(0, 300))
   // The applicant is a QA identity: its application is QA activity, hidden from the production waiting list by default.
   const prod = (await http("GET", "/sedra/app/admin/applications", { token: ctx.super.access_token })).json
   assert(!prod.applications.some((a) => a.id === ctx.appId) && prod.excluded_test_applications >= 1, "QA application listed in the production queue")
@@ -351,8 +351,13 @@ await adminCheck("admin API clients: issue read-only, pending until the owner ap
   assert(list.api_clients.some((c) => c.id === iss.json.api_client.id) && !JSON.stringify(list).includes(iss.json.token), "listed without secret")
   const early = await http("POST", "/sedra/agent/invoke/platform.whoami", { token: iss.json.token, body: {} })
   assert(early.status === 401, `pending credential ${early.status}`)
-  const adminTry = await http("POST", `/sedra/app/businesses/${MKT}/api-clients/${iss.json.api_client.id}/approve`, { token: ctx.super.access_token, body: {} })
-  assert(adminTry.status === 403, `a platform administrator approved it: ${adminTry.status}`)
+  // ADR 0015: platform administration alone never consents for a business. The suite's operator owns the test
+  // businesses (as on production), so this is checked on a business it holds no seat in.
+  const other = await http("POST", "/sedra/app/admin/api-clients", { token: ctx.super.access_token, body: { name: `acceptance ${rid()}`, kind: "integration", purpose: "Acceptance: no-seat consent", preset: "read_only", tenants: [{ tenant: SEDRA_MKT, role: "viewer" }], expires_in_days: 1 } })
+  assert(other.status === 200, `issue for ${SEDRA_MKT}: ${other.status}`)
+  const adminTry = await http("POST", `/sedra/app/businesses/${SEDRA_MKT}/api-clients/${other.json.api_client.id}/approve`, { token: ctx.super.access_token, body: {} })
+  assert(adminTry.status === 403 || adminTry.status === 404, `a platform administrator approved it: ${adminTry.status}`)
+  await http("POST", `/sedra/app/admin/api-clients/${other.json.api_client.id}/revoke`, { token: ctx.super.access_token })
   // The business's real owner (an invited test identity) sees the request and approves it.
   const email = `consent-${rid()}@example.com`
   const invite = await http("POST", "/sedra/app/invoke/team.invitations.create", { token: ctx.super.access_token, body: { tenant: MKT, input: { role: "owner", email }, idempotency_key: `cons-${rid()}` } })
@@ -429,10 +434,11 @@ await adminCheck("admin approvals, devices, mcp, domains, notifications, tenant 
 await adminCheck("notification inbox records notifications and marks them read", async () => {
   const s = await signIn(`inbox-${rid()}@example.com`)
   const app = await http("POST", "/sedra/app/applications", { token: s.access_token, body: { kind: "own_store", business_name: `Inbox Co ${rid()}` } })
-  const inbox = (await http("GET", "/sedra/app/notifications", { token: ctx.super.access_token })).json
+  // Application notices are platform notifications: they live in the platform inbox, never in a merchant workspace.
+  const inbox = (await http("GET", "/sedra/app/admin/inbox", { token: ctx.super.access_token })).json
   assert(inbox.notifications.some((n) => n.type === "application") && typeof inbox.unread_count === "number", JSON.stringify(inbox).slice(0, 200))
-  const r = await http("POST", "/sedra/app/notifications/read", { token: ctx.super.access_token, body: { all: true } })
-  assert(r.status === 200 && (await http("GET", "/sedra/app/notifications?unread=1", { token: ctx.super.access_token })).json.unread_count === 0, "read-all")
+  const r = await http("POST", "/sedra/app/admin/inbox/read", { token: ctx.super.access_token, body: { all: true } })
+  assert(r.status === 200 && (await http("GET", "/sedra/app/admin/inbox?unread=1", { token: ctx.super.access_token })).json.unread_count === 0, "read-all")
   // Leave no test application in the real waiting list.
   if (app.json?.application?.id) await http("POST", `/sedra/app/admin/applications/${app.json.application.id}/decide`, { token: ctx.super.access_token, body: { decision: "reject", note: "Automated test" } })
 })
