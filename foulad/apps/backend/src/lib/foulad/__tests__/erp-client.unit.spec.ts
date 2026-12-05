@@ -57,9 +57,21 @@ describe("ERP gateway signing (byte for byte with the Python gateway)", () => {
 describe("ERP gateway configuration", () => {
   it("is null unless all three variables are set", () => {
     expect(erpGatewayConfig({})).toBeNull()
-    expect(erpGatewayConfig({ SEDRA_ERP_GATEWAY_URL: "http://x", SEDRA_ERP_KEY_ID: "k" })).toBeNull()
+    expect(erpGatewayConfig({ SEDRA_ERP_GATEWAY_URL: "https://x", SEDRA_ERP_KEY_ID: "k" })).toBeNull()
     expect(erpGatewayConfig({ SEDRA_ERP_GATEWAY_URL: "ftp://x", SEDRA_ERP_KEY_ID: "k", SEDRA_ERP_SIGNING_SECRET: "s" })).toBeNull()
-    expect(erpGatewayConfig({ SEDRA_ERP_GATEWAY_URL: "http://x/", SEDRA_ERP_KEY_ID: "k", SEDRA_ERP_SIGNING_SECRET: "s" })).toMatchObject({ url: "http://x", keyId: "k" })
+    expect(erpGatewayConfig({ SEDRA_ERP_GATEWAY_URL: "https://x/", SEDRA_ERP_KEY_ID: "k", SEDRA_ERP_SIGNING_SECRET: "s" })).toMatchObject({ url: "https://x", keyId: "k" })
+  })
+  it("requires https, no path and no credentials; plain http only for loopback or private hosts", () => {
+    const cfg = (url: string) => erpGatewayConfig({ SEDRA_ERP_GATEWAY_URL: url, SEDRA_ERP_KEY_ID: "k", SEDRA_ERP_SIGNING_SECRET: "s" })
+    expect(cfg("http://erp.example.com")).toBeNull()
+    expect(cfg("http://8.8.8.8")).toBeNull()
+    expect(cfg("https://erp.example.com/v1")).toBeNull()
+    expect(cfg("https://user:pw@erp.example.com")).toBeNull()
+    expect(cfg("https://erp.example.com?x=1")).toBeNull()
+    expect(cfg("https://erp.example.com")).toMatchObject({ url: "https://erp.example.com" })
+    for (const ok of ["http://127.0.0.1:8080", "http://localhost:9000", "http://10.0.0.5", "http://192.168.1.2", "http://172.20.0.1", "http://sedra-erp-gateway.railway.internal:8080"]) expect(cfg(ok)).toMatchObject({ url: ok })
+    // Railway's private host is allowed over http, but not a look-alike public name, and never with a path or credentials.
+    for (const bad of ["http://railway.internal.example.com", "http://evilrailway.internal.com", "http://sedra-erp-gateway.railway.internal:8080/v1", "http://u:p@sedra-erp-gateway.railway.internal"]) expect(cfg(bad)).toBeNull()
   })
 })
 

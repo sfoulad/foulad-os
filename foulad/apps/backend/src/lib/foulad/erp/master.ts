@@ -160,6 +160,17 @@ export async function ensureOrderMaster(c: any, tenantId: string, order: any, en
   return [...new Set(deps)]
 }
 
+/** The line products of an order that belong to another business than the order's (a marketplace order: vendor items). */
+export async function foreignProductsOf(c: any, tenantId: string, order: any): Promise<string[]> {
+  const out: string[] = []
+  const ids = new Set<string>((order.items ?? []).filter((i: any) => i.product_id).map((i: any) => String(i.product_id)))
+  for (const pid of ids) {
+    const owner = await TenantScope.tenantOfProduct(c, pid)
+    if (owner && owner !== tenantId) out.push(pid)
+  }
+  return out
+}
+
 /** Sends the current profile, the delivery item, every product and every customer of the business (idempotent: unchanged records add nothing). */
 export async function seedMasterData(c: any, tenantId: string, env: NodeJS.ProcessEnv = process.env, opts: { max?: number } = {}) {
   const out = { profile: 0, products: 0, customers: 0, unchanged: 0, skipped: 0 }

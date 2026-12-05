@@ -24,6 +24,21 @@ import { currencyDecimals } from "../money-precision"
  */
 export const invoicedEventId = (orderId: string) => `ord_${orderId}:invoiced`
 export const capturedEventId = (paymentId: string) => `pay_${paymentId}:captured`
+/**
+ * One event per capture. The first capture of a payment keeps the original id (`capturedEventId`, so rows emitted before
+ * per-capture ids stay valid); every later capture of the same payment has its own id and is posted as its own payment.
+ */
+export const captureEventId = (paymentId: string, captureId: string, first: boolean) => {
+  if (first) return capturedEventId(paymentId)
+  const id = `pay_${paymentId}:captured:${captureId}`
+  return id.length <= 96 ? id : `pay_${crypto.createHash("sha256").update(`${paymentId}:${captureId}`).digest("hex").slice(0, 40)}:captured`
+}
+export type CaptureRef = { id: string; amount: unknown; created_at?: unknown; first: boolean }
+
+/** The captures of a payment in a stable order (oldest first); the first one carries the original event id. */
+export function capturesOf(payment: any): any[] {
+  return [...(payment.captures ?? [])].sort((a, b) => (new Date(a.created_at ?? 0).getTime() || 0) - (new Date(b.created_at ?? 0).getTime() || 0) || String(a.id ?? "").localeCompare(String(b.id ?? "")))
+}
 export const cancelledEventId = (orderId: string) => `ord_${orderId}:cancelled`
 export const returnedEventId = (returnId: string) => `ret_${returnId}:returned`
 export const refundedEventId = (refundId: string) => `ref_${refundId}:refunded`
@@ -73,7 +88,7 @@ export type ErpProfile = {
 }
 export type ProfileEvent = { type: "profile.updated"; event_id: string; profile: ErpProfile }
 
-export type BuildFailure = "unsupported_currency" | "no_lines" | "invalid_amount" | "invalid_input"
+export type BuildFailure = "unsupported_currency" | "no_lines" | "invalid_amount" | "invalid_input" | "marketplace_unsupported"
 export type Built<T, C = undefined> = { ok: true; event: T; core: C } | { ok: false; reason: BuildFailure }
 
 export function roundMoney(v: unknown, currency: string): number {
@@ -157,7 +172,7 @@ export function buildInvoicedEvent(order: any, opts: { timeZone?: string; vatReg
       order_id: order.id,
       date: localDate(order.created_at, opts.timeZone),
       ...(order.customer_id ? { customer_id: String(order.customer_id) } : { walkin_key: WALKIN_KEY }),
-      customer_name: order.customer_id ? name || null : "Walk-in customer",
+      customer_name: order.customer_id ? name.slice(0, 140) || null : "Walk-in customer",
       lines,
     },
     core: {
@@ -188,14 +203,16 @@ export function providerOf(providerId: unknown, offlineMethod?: string | null): 
 }
 
 /** payment.captured from a Medusa payment with its captures. amount = the captured sum (currency decimals). */
-export function buildCapturedEvent(payment: any, orderId: string, opts: { timeZone?: string; offlineMethod?: string | null }): Built<CapturedEvent, { currency: string; provider_id: string | null }> {
+export function buildCapturedEvent(payment: any, orderId: string, opts: { timeZone?: string; offlineMethod?: string | null; capture?: CaptureRef }): Built<CapturedEvent, { currency: string; provider_id: string | null }> {
   const cur = String(payment.currency_code ?? "").toLowerCase()
   if (!isBhd(cur)) return { ok: false, reason: "unsupported_currency" }
-  const amount = capturedSum(payment, cur)
+  // With `capture`, the event is that one capture (its own id and amount); without it, the captured sum under the original id.
+  const cap = opts.capture
+  const amount = cap ? roundMoney(num(cap.amount), cur) : capturedSum(payment, cur)
   if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "invalid_amount" }
   return {
     ok: true,
-    event: { type: "payment.captured", event_id: capturedEventId(payment.id), order_id: orderId, date: localDate(capturedAt(payment), opts.timeZone), amount, provider: providerOf(payment.provider_id, opts.offlineMethod) },
+    event: { type: "payment.captured", event_id: cap ? captureEventId(payment.id, cap.id, cap.first) : capturedEventId(payment.id), order_id: orderId, date: localDate(cap?.created_at ?? capturedAt(payment), opts.timeZone), amount, provider: providerOf(payment.provider_id, opts.offlineMethod) },
     core: { currency: cur, provider_id: payment.provider_id ?? null },
   }
 }
@@ -504,4 +521,4 @@ export const ORDER_FIELDS = [
   "shipping_methods.amount", "shipping_methods.subtotal", "shipping_methods.discount_subtotal", "shipping_methods.tax_total",
 ]
 
-export const PAYMENT_FIELDS = ["id", "amount", "currency_code", "provider_id", "captured_at", "payment_collection_id", "captures.amount", "captures.created_at", "captures.created_by"]
+export const PAYMENT_FIELDS = ["id", "amount", "currency_code", "provider_id", "captured_at", "payment_collection_id", "captures.id", "captures.amount", "captures.created_at", "captures.created_by"]
