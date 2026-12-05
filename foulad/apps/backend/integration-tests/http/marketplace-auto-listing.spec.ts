@@ -1,7 +1,7 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { Modules } from "@medusajs/framework/utils"
 import { provisionTenant } from "../../src/lib/foulad/provision"
-import { decideParticipation, setParticipationStatus, unpublishListing } from "../../src/lib/foulad/participation"
+import { autoListMerchantProducts, decideParticipation, setParticipationStatus, unpublishListing } from "../../src/lib/foulad/participation"
 import { MARKETPLACE_MODULE } from "../../src/modules/marketplace"
 import { invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 
@@ -75,7 +75,6 @@ medusaIntegrationTestRunner({
         expect((await listingOf(a)).decided_by).toBe("system:auto_listing")
 
         // Approving again (idempotent entry point) changes nothing.
-        const { autoListMerchantProducts } = await import("../../src/lib/foulad/participation")
         const again = await autoListMerchantProducts(getContainer(), { ...(await (getContainer().resolve(MARKETPLACE_MODULE) as any).retrieveMarketplaceParticipation(participationId)) })
         expect(again.listed).toEqual([])
       })
