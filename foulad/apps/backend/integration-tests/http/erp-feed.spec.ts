@@ -5,8 +5,8 @@ import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { erpBusinessId, ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { erpSyncStatus } from "../../src/lib/foulad/erp/outbox"
-import { ERP_FEED_CAPABILITY, pullErpFeed, pullErpFeeds } from "../../src/lib/foulad/erp/feed"
-import type { FeedPage } from "../../src/lib/foulad/erp/client"
+import { ERP_FEED_CAPABILITY, erpFeedStatus, pullErpFeed, pullErpFeeds, reconcileInbound } from "../../src/lib/foulad/erp/feed"
+import type { FeedPage, ReconcileResult } from "../../src/lib/foulad/erp/client"
 
 jest.setTimeout(240 * 1000)
 
@@ -146,6 +146,59 @@ medusaIntegrationTestRunner({
         expect(r).toMatchObject({ applied: 1, refused: 1 })
         expect(await inbound(t.B.id)).toHaveLength(1)
         expect(await inbound(t.REAL.id)).toEqual([])
+      })
+      it("a cancellation supersedes its issue; a cancellation without cancels_event_id is refused", async () => {
+        const A = t.A.id
+        const issue = ev(A, 11, { data: { document: "ACC-SINV-11", total: 27.5, currency: "BHD" } })
+        const cancel = ev(A, 11, { event_id: "erp:invoice:ACC-SINV-11:v2", entity_version: 2, type: "invoice.cancelled", timestamp: "2026-12-05T10:30:00Z",
+          data: { document: "ACC-SINV-11", total: 27.5, currency: "BHD", cancels_event_id: "erp:invoice:ACC-SINV-11:v1" } })
+        const f = feed({ START: { kind: "ok", events: [issue, cancel], next: "c1", has_more: false } })
+        expect(await pullErpFeed(c(), A, { env: ON, config: CFG, fetchPage: f.fetchPage })).toMatchObject({ applied: 2, ignored_stale: 0 })
+        // A late replay of the issue after the cancellation is a duplicate, never re-applied.
+        await erp().updateErpBusinesses({ id: (await biz(A)).id, feed_cursor: null })
+        expect(await pullErpFeed(c(), A, { env: ON, config: CFG, fetchPage: f.fetchPage })).toMatchObject({ applied: 0, duplicate: 2 })
+        for (const [bad, field] of [[{ data: { total: 1 } }, "cancels_event_id"], [{ entity_version: 1 }, "entity_version"]] as const) {
+          const g = feed({ c1: { kind: "ok", events: [{ ...cancel, event_id: "erp:invoice:ACC-SINV-12:v2", ...bad }], next: "c2", has_more: false } })
+          expect(await pullErpFeed(c(), A, { env: ON, config: CFG, fetchPage: g.fetchPage })).toMatchObject({ refused: `feed_contract:${field}` })
+        }
+        expect((await erpFeedStatus(c(), A)).by_type).toEqual({ "invoice.issued": 1, "invoice.cancelled": 1 })
+      })
+
+      it("inbound reconciliation: matched, amount mismatch, missing in ERP, and totals against the feed", async () => {
+        const A = t.A.id
+        const mk = (n: number, total: number, extra: any = {}) => ev(A, n, { data: { document: `ACC-SINV-${n}`, total, currency: "BHD" }, ...extra })
+        const cancel21 = mk(21, 10, { event_id: "erp:invoice:ACC-SINV-21:v2", entity_version: 2, type: "invoice.cancelled", data: { document: "ACC-SINV-21", total: 10, currency: "BHD", cancels_event_id: "erp:invoice:ACC-SINV-21:v1" } })
+        const f = feed({ START: { kind: "ok", events: [mk(21, 10), cancel21, mk(22, 4.25), mk(23, 3)], next: "c1", has_more: false } })
+        await pullErpFeed(c(), A, { env: ON, config: CFG, fetchPage: f.fetchPage })
+        const asked: string[][] = []
+        const result = (totals: any): ((cfg: any, b: string, ids: string[]) => Promise<ReconcileResult>) => async (_cfg, _b, ids) => {
+          asked.push(ids)
+          return { kind: "ok", found: {
+            "erp:invoice:ACC-SINV-21:v1": { amount: 10, cancelled: true, type: "invoice.issued" },
+            "erp:invoice:ACC-SINV-21:v2": { amount: 10, cancelled: true, type: "invoice.cancelled" },
+            "erp:invoice:ACC-SINV-22:v1": { amount: 4.5, cancelled: false, type: "invoice.issued" },
+          } as any, missing: ["erp:invoice:ACC-SINV-23:v1"], totals: { feed: totals } } as any
+        }
+        // ERP has published one more invoice than Core holds: Core is behind, not in disagreement.
+        const r1 = await reconcileInbound(c(), A, { env: ON, config: CFG, reconcile: result({ invoice: { published: 4, published_amount: 22.25, cancelled: 1, cancelled_amount: 10 } }) })
+        expect(r1).toMatchObject({ checked: 4, matched: 2, mismatch: 1, erp_missing: 1, totals: "behind" })
+        expect(asked[0].sort()).toEqual(["erp:invoice:ACC-SINV-21:v1", "erp:invoice:ACC-SINV-21:v2", "erp:invoice:ACC-SINV-22:v1", "erp:invoice:ACC-SINV-23:v1"])
+        expect(Object.fromEntries((await inbound(A)).map((r: any) => [r.event_id, r.reconcile_status]))).toEqual({
+          "erp:invoice:ACC-SINV-21:v1": "matched", "erp:invoice:ACC-SINV-21:v2": "matched", "erp:invoice:ACC-SINV-22:v1": "mismatch", "erp:invoice:ACC-SINV-23:v1": "erp_missing",
+        })
+        // Matched rows are not asked again; Core holding more than the ERP published is a mismatch.
+        const r2 = await reconcileInbound(c(), A, { env: ON, config: CFG, reconcile: result({ invoice: { published: 2, published_amount: 14, cancelled: 1, cancelled_amount: 10 } }) })
+        expect(asked[1].sort()).toEqual(["erp:invoice:ACC-SINV-22:v1", "erp:invoice:ACC-SINV-23:v1"])
+        expect(r2.totals).toBe("mismatch")
+        expect(await biz(A)).toMatchObject({ feed_reconcile_status: "mismatch" })
+        expect((await erpFeedStatus(c(), A)).reconcile).toMatchObject({ rows: { matched: 2, mismatch: 1, erp_missing: 1 }, totals: "mismatch" })
+        const gov: any = c().resolve(AGENT_GOVERNANCE_MODULE)
+        const audits = await gov.listAuditLogs({ capability: ERP_FEED_CAPABILITY, tenant_id: A }, { take: 50 })
+        expect(JSON.stringify(audits)).toMatch(/inbound_reconcile_disagreement/)
+        expect(JSON.stringify(audits)).not.toMatch(/"total"|4\.25/)
+        // Equal totals: matched. Gated like the pull: never for a real business.
+        expect((await reconcileInbound(c(), A, { env: ON, config: CFG, reconcile: result({ invoice: { published: 3, published_amount: 17.25, cancelled: 1, cancelled_amount: 10 } }) })).totals).toBe("matched")
+        expect(await reconcileInbound(c(), t.REAL.id, { env: ON, config: CFG, reconcile: result({}) })).toMatchObject({ skipped: "not_test_business" })
       })
     })
   },
