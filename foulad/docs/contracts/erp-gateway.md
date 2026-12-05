@@ -94,7 +94,8 @@ attempts, also when the site does not exist yet). A fact Core could not build (`
 is stored without an event; the sweep and `accounting.retry_failed` rebuild it from its source in place (same event id)
 once it can be built, and `retry_failed` reports the ones that still cannot as `still_unbuildable` instead of requeueing
 them. Customer names are cut to 140 characters. `SEDRA_ERP_GATEWAY_URL` must be https with no path or credentials (plain
-http only for loopback or private-network hosts, for a local test gateway); otherwise the gateway counts as not configured.
+http only for loopback, private-network IPs or a Railway private host `*.railway.internal`, which is how the
+production gateway is reached, e.g. `http://sedra-erp-gateway.railway.internal:8080`); otherwise the gateway counts as not configured.
 
 ## Durability and catch-up
 

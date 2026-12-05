@@ -69,7 +69,9 @@ describe("ERP gateway configuration", () => {
     expect(cfg("https://user:pw@erp.example.com")).toBeNull()
     expect(cfg("https://erp.example.com?x=1")).toBeNull()
     expect(cfg("https://erp.example.com")).toMatchObject({ url: "https://erp.example.com" })
-    for (const ok of ["http://127.0.0.1:8080", "http://localhost:9000", "http://10.0.0.5", "http://192.168.1.2", "http://172.20.0.1"]) expect(cfg(ok)).toMatchObject({ url: ok })
+    for (const ok of ["http://127.0.0.1:8080", "http://localhost:9000", "http://10.0.0.5", "http://192.168.1.2", "http://172.20.0.1", "http://sedra-erp-gateway.railway.internal:8080"]) expect(cfg(ok)).toMatchObject({ url: ok })
+    // Railway's private host is allowed over http, but not a look-alike public name, and never with a path or credentials.
+    for (const bad of ["http://railway.internal.example.com", "http://evilrailway.internal.com", "http://sedra-erp-gateway.railway.internal:8080/v1", "http://u:p@sedra-erp-gateway.railway.internal"]) expect(cfg(bad)).toBeNull()
   })
 })
 

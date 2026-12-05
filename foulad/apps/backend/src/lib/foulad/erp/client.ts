@@ -47,6 +47,8 @@ export function gatewayUrlAllowed(raw: string): boolean {
   if (u.protocol === "https:") return true
   if (u.protocol !== "http:") return false
   const h = u.hostname.replace(/^\[|\]$/g, "")
+  // Railway's private network has no TLS: the gateway is reached at <service>.railway.internal over plain http.
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.railway\.internal$/.test(h)) return true
   return h === "localhost" || h === "::1" || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)
 }
 
