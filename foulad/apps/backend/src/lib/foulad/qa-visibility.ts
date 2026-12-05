@@ -95,14 +95,17 @@ export async function recipientsAllowedWithStats(c: C, tenantId: string | null |
 /* ---------------- Approvals feed (GET /sedra/app/approvals, /me badge, admin API) ---------------- */
 
 /**
- * The approvals this actor may see, as SQL on foulad_approval_request (alias r): a platform administrator (not in
- * Merchant View) every business, anyone else their memberships (a vendor seat only its own vendor's approvals);
- * test businesses only for QA actors. `none` is true when nothing can match.
+ * The approvals this actor may see in the merchant feed (GET /sedra/app/approvals, the /me badge), as SQL on
+ * foulad_approval_request (alias r): the businesses where the actor holds a membership NOW (a vendor seat only its own
+ * vendor's approvals); test businesses only for QA actors. A platform administrator's platform role adds nothing here
+ * (tenant isolation, P0 2026-12-05): the platform-wide list is GET /sedra/app/admin/approvals. `none` is true when
+ * nothing can match.
  */
-export async function approvalScope(c: C, actor: Actor): Promise<{ sql: string; bindings: any[]; none: boolean }> {
+export async function approvalScope(c: C, actor: Actor, o: { platformWide?: boolean } = {}): Promise<{ sql: string; bindings: any[]; none: boolean }> {
   const parts: string[] = []
   const bindings: any[] = []
-  if (!actor.platformAdmin) {
+  // Platform-wide only for the platform admin API (an explicit platform context), never for the merchant feed.
+  if (!(o.platformWide && actor.platformAdmin)) {
     const ids = Object.keys(actor.memberships ?? {})
     if (!ids.length) return { sql: "false", bindings: [], none: true }
     const whole = ids.filter((id) => !actor.vendorScopes?.[id])
@@ -118,11 +121,11 @@ export async function approvalScope(c: C, actor: Actor): Promise<{ sql: string; 
   return { sql: parts.length ? parts.join(" and ") : "true", bindings, none: false }
 }
 
-export type ApprovalFeedOptions = { status?: string; tenantId?: string; limit: number; offset: number }
+export type ApprovalFeedOptions = { status?: string; tenantId?: string; limit: number; offset: number; platformWide?: boolean }
 
 /** One page of visible approval ids (newest first), the total, and pending counts per business (ignores status and tenant). */
 export async function approvalFeed(c: C, actor: Actor, o: ApprovalFeedOptions) {
-  const scope = await approvalScope(c, actor)
+  const scope = await approvalScope(c, actor, { platformWide: o.platformWide })
   if (scope.none) return { ids: [] as string[], count: 0, by_business: [] as Array<{ tenant_id: string; handle: string | null; name: string | null; pending: number }> }
   const where = ["r.deleted_at is null", scope.sql]
   const b: any[] = [...scope.bindings]

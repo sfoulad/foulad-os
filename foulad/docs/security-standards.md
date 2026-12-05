@@ -168,3 +168,47 @@ Sedra API credentials too. Nothing is billed on the Free plan.
   their bearer tokens get 401 and their refreshes `503 temporarily_unavailable` (the client keeps its refresh token).
 - `SESSION_ENCRYPTION_KEY` signs grant user ids: rotating it makes every signed grant unusable (each assistant must
   reconnect), in addition to ending gateway sessions.
+
+## Tenant authorization (business isolation)
+
+Mandatory for every existing and future Core capability, route, job, subscriber, cache and notification (owner P0,
+2026-12-05). Enforcement is in Core only; clients (Sedra Apple, storefront, MCP gateway) never filter for security.
+
+Code: `src/lib/foulad/pipeline.ts` (`invoke`, `resolveTenant`), `authz.ts` (`tenantFor`, `withRequestContext`),
+`notification-scope.ts`, `push.ts` (`notifyUsers`, `recipientsFor`), `qa-visibility.ts` (`approvalScope`),
+`participation.ts` (`assertParticipationIn`, `assertListingIn`). Tests: `__tests__/tenant-route-guard.unit.spec.ts`,
+`integration-tests/http/tenant-isolation-p0.spec.ts`.
+
+### Rules
+
+1. **Business context comes from Core, and fails closed.** A business-scoped request resolves its business through
+   `tenantFor`, `resolveTenant` with a permission check, or the capability pipeline (`invoke`, `runCap`,
+   `invokeForApp`), which check the caller's identity, current membership, role, permission and scope. A missing,
+   unknown or ambiguous business is refused. The business id is never taken from a request body.
+2. **Memberships are read on every request.** Revoking a membership takes effect on the next request and the next
+   delivery; nothing caches an authorization decision across requests.
+3. **Objects belong to the business in the URL.** A route that takes an object id under `/businesses/:tenant` loads the
+   object filtered by that business (or calls an `assert…In` helper) and answers 404 otherwise, before any change or
+   audit row.
+4. **Notifications are authorized at delivery.** `notifyUsers` keeps only recipients allowed for the notification's
+   business and type (`authorizedRecipients`): members of the business for business types, platform administrators
+   for platform types (`verification_review`, `application`, `platform_alert`, `qa_monitoring`), the person
+   themselves for personal types (`account_security`). If the check fails, nothing is sent. `recipientsFor` returns
+   the business's owners and managers only.
+5. **Notifications are authorized at read.** The inbox list, unread counts, summary, mark-read and archive apply
+   `inboxVisibilitySql`/`inboxVisibilityFilter`: rows with no business, personal rows, rows of businesses the caller
+   is a member of now, and platform types for a platform administrator outside Merchant View. Rows delivered earlier
+   to someone who is no longer authorized stay invisible and cannot be changed.
+6. **Platform administration is not merchant membership.** A platform administrator's merchant workspace (inbox,
+   approvals feed, `/me` `pending_approvals`, Living Office, reports) shows only businesses they are a member of.
+   Platform-wide lists live under `/sedra/app/admin/*` and `/admin/foulad/*`, which require `superAdmin` and are
+   audited. `X-Sedra-Context: merchant` drops platform privileges entirely.
+7. **Background work carries its business.** Jobs, queues and subscribers pass the business id and recipients through
+   rules 1 and 4; caches and storage keys include the business id; AI contexts are built from tenant-scoped
+   capabilities only.
+8. **Shoppers see only their own history.** A central customer identity returns orders of the signed-in shopper only;
+   per-business order history is limited to that business's sales channel.
+9. **Every new route is covered.** `tenant-route-guard.unit.spec.ts` fails for a `/businesses/:tenant` route without a
+   central guard, a marketplace object route without an ownership check, or an inbox route without the visibility
+   rule. A business-scoped feature adds an isolation case to the integration spec (two businesses; one- and
+   two-membership users; a platform administrator; a revoked member).

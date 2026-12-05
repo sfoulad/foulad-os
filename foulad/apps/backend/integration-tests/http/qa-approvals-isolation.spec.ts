@@ -74,7 +74,15 @@ medusaIntegrationTestRunner({
         ctx.qaCred = await credential("qa-agent", [{ tenant_id: test.id, role: "manager" }], true)
       })
 
+      // P0 2026-12-05: the merchant feed shows the businesses a person is a member of, platform administrators included;
+      // the platform-wide list is the admin API. Memberships make the administrator see these businesses.
+      const adminJoins = async (...ts: any[]) => (getContainer().resolve(TENANT_MODULE) as any).createTenantMembers(ts.map((t) => ({ tenant_id: t.id, actor_type: "user", actor_id: ctx.adminId, role: "owner" })))
+
       it("a platform administrator never sees test-business approvals, and a real approval is never pushed out", async () => {
+        // Platform role alone: nothing in the merchant feed or badge; the admin API lists the real ones.
+        expect((await api.get("/sedra/app/approvals", H(ctx.admin))).data).toMatchObject({ approvals: [], count: 0, by_business: [] })
+        expect((await api.get("/sedra/app/admin/approvals?status=pending", H(ctx.admin))).data.count).toBe(3)
+        await adminJoins(ctx.real, ctx.real2)
         const r = (await api.get("/sedra/app/approvals", H(ctx.admin))).data
         expect(r.approvals).toHaveLength(3)
         expect(r.approvals.every((a: any) => a.tenant_id !== ctx.test.id)).toBe(true)
@@ -82,9 +90,9 @@ medusaIntegrationTestRunner({
         expect(r.next_cursor).toBeNull()
         expect(r.by_business.map((b: any) => [b.handle, b.pending]).sort()).toEqual([["foulad-store", 2], ["midad-store", 1]])
         expect(r.by_business.every((b: any) => b.tenant_id !== ctx.test.id)).toBe(true)
-        // Merchant View: memberships only (the admin has none).
+        // Merchant View: memberships only, the same three.
         const m = (await api.get("/sedra/app/approvals", H(ctx.admin, { "x-sedra-context": "merchant" }))).data
-        expect(m.approvals).toHaveLength(0)
+        expect(m.approvals).toHaveLength(3)
       })
 
       it("the admin approvals route ignores include_test=1: no test-business rows for a platform administrator", async () => {
@@ -95,6 +103,7 @@ medusaIntegrationTestRunner({
       })
 
       it("tenant filter (id or handle) and paging", async () => {
+        await adminJoins(ctx.real, ctx.real2)
         const byHandle = (await api.get("/sedra/app/approvals?tenant=foulad-store", H(ctx.admin))).data
         expect(byHandle.approvals).toHaveLength(2)
         expect(byHandle.count).toBe(2)
@@ -122,7 +131,8 @@ medusaIntegrationTestRunner({
         expect(r.approvals.every((a: any) => a.tenant_id === ctx.real.id)).toBe(true)
         expect(r.by_business).toHaveLength(1)
         expect((await api.get("/sedra/app/me", H(ctx.owner))).data.pending_approvals).toBe(2)
-        expect((await api.get("/sedra/app/me", H(ctx.admin))).data.pending_approvals).toBe(3)
+        // A platform administrator with no membership: no merchant badge (P0).
+        expect((await api.get("/sedra/app/me", H(ctx.admin))).data.pending_approvals).toBe(0)
       })
 
       it("a QA session still sees the test business approvals, with paging and counts", async () => {
@@ -140,6 +150,7 @@ medusaIntegrationTestRunner({
         const c = getContainer()
         const access: any = c.resolve(APP_ACCESS_MODULE)
         const data = (tenant_id: string) => ({ type: "approval", approval_id: "apr_x", tenant_id })
+        await adminJoins(ctx.real)
         await notifyUsers(c, [ctx.adminId, ctx.ownerId, ctx.qaId], { title: "QA approval", body: "b", data: data(ctx.test.id) })
         await notifyUsers(c, [ctx.adminId, ctx.ownerId], { title: "Real approval", body: "b", data: data(ctx.real.id) })
         const titles = async (id: string) => (await access.listAppNotifications({ user_id: id })).map((n: any) => n.title).sort()

@@ -406,3 +406,21 @@ export async function mixedParticipations(c: C) {
     }))
   return { checked: rows.length, mixed }
 }
+
+/**
+ * Business-context check for routes that take a participation or listing id under /businesses/{tenant}: the object
+ * must belong to that business (as marketplace or merchant), otherwise 404. A person who manages two businesses can
+ * never act on one business's object through the other's URL (tenant isolation, P0 2026-12-05).
+ */
+export async function assertParticipationIn(c: C, participationId: string, tenantId: string, side: "marketplace" | "merchant") {
+  const [p] = await c.resolve(MARKETPLACE_MODULE).listMarketplaceParticipations({ id: participationId, [side === "marketplace" ? "marketplace_tenant_id" : "merchant_tenant_id"]: tenantId }, { take: 1 })
+  if (!p) throw new FouladError("not_found", "Participation not found")
+  return p
+}
+
+export async function assertListingIn(c: C, listingId: string, tenantId: string, side?: "marketplace" | "merchant") {
+  const [l] = await c.resolve(MARKETPLACE_MODULE).listMarketplaceListings({ id: listingId }, { take: 1 })
+  const ok = l && ((side !== "merchant" && l.marketplace_tenant_id === tenantId) || (side !== "marketplace" && l.merchant_tenant_id === tenantId))
+  if (!ok) throw new FouladError("not_found", "Listing not found")
+  return l
+}

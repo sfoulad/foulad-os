@@ -1,3 +1,4 @@
+import { inboxVisibilitySql } from "../../../../../lib/foulad/notification-scope"
 import { appRoute } from "../../_route"
 import { MarkBody, markNotifications } from "../../../../../lib/foulad/notification-inbox"
 
@@ -5,4 +6,4 @@ import { MarkBody, markNotifications } from "../../../../../lib/foulad/notificat
  * POST /sedra/app/notifications/read { ids?: string[], all?: true, tenant_id?, specialist?, before? } — mark my
  * notifications as read. ids and filters combine (intersection); only the caller's own notifications ever match.
  */
-export const POST = appRoute({ limit: 60, body: MarkBody }, async (req, b, ctx) => ({ marked_read: await markNotifications(req.scope as any, ctx!.actor.id, b, true) }))
+export const POST = appRoute({ limit: 60, body: MarkBody }, async (req, b, ctx) => ({ marked_read: await markNotifications(req.scope as any, ctx!.actor.id, b, true, inboxVisibilitySql(ctx!.actor)) }))
