@@ -129,7 +129,9 @@ export async function invoke(
         // One audit row: the pipeline's own denied row (error "forbidden: ... (qa_credential_scope)").
         return await fail(require("./qa-scope").qaScopeError("be used"), "denied")
       }
-      if (t && actor.context === "merchant" && !actor.memberships[t.id]) {
+      // A platform administrator is told plainly they are not a member; anyone else gets the same answer as an unknown
+      // business (no existence oracle).
+      if (t && actor.context === "merchant" && actor.platformRole && !actor.memberships[t.id]) {
         return await fail(new FouladError("not_a_member", `You are not a team member of "${req.tenant}"`), "denied")
       }
       // Unknown and unauthorized tenants produce the same error to avoid tenant enumeration.

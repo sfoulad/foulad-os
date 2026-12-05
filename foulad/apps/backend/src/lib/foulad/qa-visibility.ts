@@ -149,10 +149,15 @@ export async function approvalFeed(c: C, actor: Actor, o: ApprovalFeedOptions) {
   }
 }
 
-/** Pending approvals this actor may see (the badge: /me pending_approvals). */
-export async function visiblePendingApprovals(c: C, actor: Actor): Promise<number> {
+/** Pending approvals this actor may see in one business (the badge: /me pending_approvals of the active business). */
+export async function visiblePendingApprovals(c: C, actor: Actor, tenantId: string): Promise<number> {
+  return (await visiblePendingApprovalsByBusiness(c, actor))[tenantId] ?? 0
+}
+
+/** Pending approvals this actor may see, per business they are a member of (counts only, for the business switcher). */
+export async function visiblePendingApprovalsByBusiness(c: C, actor: Actor): Promise<Record<string, number>> {
   const scope = await approvalScope(c, actor)
-  if (scope.none) return 0
-  const { rows: [cnt] } = await pg(c).raw(`select count(*)::int as n from foulad_approval_request r where r.deleted_at is null and r.status = 'pending' and ${scope.sql}`, scope.bindings)
-  return Number(cnt?.n ?? 0)
+  if (scope.none) return {}
+  const { rows } = await pg(c).raw(`select r.tenant_id, count(*)::int as n from foulad_approval_request r where r.deleted_at is null and r.status = 'pending' and ${scope.sql} group by r.tenant_id`, scope.bindings)
+  return Object.fromEntries(rows.map((r: any) => [r.tenant_id, Number(r.n)]))
 }
