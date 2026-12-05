@@ -110,6 +110,18 @@ medusaIntegrationTestRunner({
         expect((await api.get("/foulad/app/notifications/summary?tenant_id=" + ctx.t.id, H(ctx.tA))).data.totals).toEqual({ unread: 2, requires_action: 1 })
       })
 
+      it("the list's unread_count follows its business selection; unread_count_all keeps every business", async () => {
+        expect(await inbox(ctx.tA)).toMatchObject({ unread_count: 4, unread_count_all: 4 })
+        expect(await inbox(ctx.tA, `?tenant_id=${ctx.t.id}`)).toMatchObject({ unread_count: 2, unread_count_all: 4 })
+        expect(await inbox(ctx.tA, `?tenant_id=${ctx.t2.id}`)).toMatchObject({ unread_count: 1, unread_count_all: 4 })
+        expect(await inbox(ctx.tA, "?tenant_id=account")).toMatchObject({ unread_count: 1, unread_count_all: 4 })
+        // unread=1 narrows the list, not the count.
+        expect(await inbox(ctx.tA, `?tenant_id=${ctx.t.id}&unread=1`)).toMatchObject({ unread_count: 2 })
+        expect(await inbox(ctx.tA, "?tenant_id=ten_does_not_exist")).toMatchObject({ unread_count: 0, unread_count_all: 4 })
+        // B's count is B's own only.
+        expect(await inbox(ctx.tB, `?tenant_id=${ctx.t.id}`)).toMatchObject({ unread_count: 3, unread_count_all: 3 })
+      })
+
       it("summary counts unread and requires_action per specialist and per tenant, for the caller only", async () => {
         const s = (await api.get("/sedra/app/notifications/summary?group_by=specialist", H(ctx.tA))).data
         expect(s.group_by).toBe("specialist")
